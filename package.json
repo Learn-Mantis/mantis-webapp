@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "ingest:medmcqa": "tsx scripts/ingest-medmcqa.ts",
-    "import:anki": "tsx scripts/import-anki.ts"
+    "import:anki": "tsx scripts/import-anki.ts",
+    "seed:decks": "tsx scripts/seed-official-decks.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.4.0",
