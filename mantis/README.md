@@ -1,0 +1,47 @@
+# Mantis app (Expo: Android + web)
+
+Flashcards with Anki's scheduling, stored in Supabase so every phone and the
+website share the same decks and progress.
+
+## One-time Supabase setup
+
+In the Supabase SQL editor, run these in order (each is safe to re-run):
+
+1. `supabase/migrations/0006_flashcards.sql`: decks, cards, progress, scheduler, stats
+2. `supabase/migrations/0007_flashcards_library.sql`: folders, renames, in-app uploads, analytics
+
+## Adding decks
+
+- **In the app:** Flashcards → + → Import cards → Anki deck (.apkg). The deck is
+  yours; turn on "Share with everyone" so friends can add it from Browse decks.
+- **From a computer (official decks everyone gets automatically):**
+
+  ```powershell
+  npm run import:anki -- "C:\path\to\deck.apkg" --dry-run   # check first
+  npm run import:anki -- "C:\path\to\deck.apkg"
+  ```
+
+  Needs `SUPABASE_SERVICE_ROLE_KEY` in the root `.env.local`. Re-uploading an
+  updated deck keeps everyone's progress.
+
+## Running
+
+```powershell
+npm install
+npx expo start          # Expo Go on a phone (scan the QR code)
+npx expo start --web    # the website
+```
+
+`.env.local` needs `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`
+(see `.env.example`).
+
+## Building the APK
+
+```powershell
+npx expo prebuild -p android --clean
+cd android; ./gradlew assembleRelease
+```
+
+The APK lands in `android/app/build/outputs/apk/release/app-release.apk`. It is
+signed with Expo's standard key, so new versions install over old ones on the
+same phone.

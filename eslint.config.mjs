@@ -15,6 +15,7 @@ const eslintConfig = defineConfig([
     "demo/**",
     "pyq/**",
     "scripts/**",
+    "mantis/**",
   ]),
 ]);
 

@@ -1,0 +1,66 @@
+{
+  "expo": {
+    "name": "Mantis",
+    "slug": "mantis",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/brand/mantis-app-icon-512.png",
+    "scheme": "mantis",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "app.mantis.study",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "app.mantis.study",
+      "adaptiveIcon": {
+        "backgroundColor": "#F7F6F2",
+        "foregroundImage": "./assets/brand/mantis-app-icon-512.png"
+      },
+      "permissions": [
+        "android.permission.POST_NOTIFICATIONS"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/brand/mantis-app-icon-512.png",
+      "name": "Mantis",
+      "themeColor": "#F7F6F2",
+      "backgroundColor": "#F7F6F2"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#F7F6F2",
+          "image": "./assets/brand/mantis-mark.png",
+          "imageWidth": 76
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#267333"
+        }
+      ],
+      "expo-font",
+      "expo-sqlite"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "aa36a6e7-56a6-4cfd-98c2-d23e25a01647"
+      }
+    }
+  }
+}
