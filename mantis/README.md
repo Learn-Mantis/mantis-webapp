@@ -39,8 +39,21 @@ npx expo start --web    # the website
 
 ```powershell
 npx expo prebuild -p android --clean
-cd android; ./gradlew assembleRelease
+cd android; ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 ```
+
+**On Windows**, the C++ build needs a CMake whose `ninja` handles long paths
+(the SDK's default 3.22.1 fails with `ninja: error: mkdir(...)`). Install
+CMake 3.31.6 from the Android SDK (`android sdk install cmake/3.31.6`, or Android
+Studio → SDK Manager → SDK Tools → CMake) and, after each `prebuild --clean`,
+create `android/local.properties`:
+
+```
+sdk.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk
+cmake.dir=C\:\\Users\\<you>\\AppData\\Local\\Android\\Sdk\\cmake\\3.31.6
+```
+
+Windows long paths must be on (`LongPathsEnabled` = 1).
 
 The APK lands in `android/app/build/outputs/apk/release/app-release.apk`. It is
 signed with Expo's standard key, so new versions install over old ones on the
