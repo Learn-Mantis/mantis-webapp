@@ -212,7 +212,10 @@ async function main() {
 
   // 3. Decks, parents first
   const deckUuid = new Map<string, string>();
-  const paths = [...deckIds.keys()].sort((a, b) => a.split('::').length - b.split('::').length);
+  // Parents first; siblings by name (GI01, GI02, … like Anki).
+  const paths = [...deckIds.keys()].sort(
+    (a, b) => a.split('::').length - b.split('::').length || a.localeCompare(b, undefined, { numeric: true }),
+  );
   for (const [i, p] of paths.entries()) {
     const parts = p.split('::');
     const parent = parts.length > 1 ? deckUuid.get(parts.slice(0, -1).join('::')) : null;
