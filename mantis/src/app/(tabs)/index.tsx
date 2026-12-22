@@ -51,7 +51,7 @@ function SignedInHome() {
   const { c } = useTheme();
   const { sidebar } = useChrome();
   const { user, isGuest } = useSession();
-  const { totals, rows, reload, ready, stats } = useFlashcards();
+  const { totals, rows, reload, ready, stats, cfg } = useFlashcards();
   const [profile, setProfile] = useState<BattleProfile | null>(null);
   const [quiz, setQuiz] = useState<MyStats | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,7 +70,8 @@ function SignedInHome() {
   const goal = Number(meta.daily_goal) || DEFAULT_GOAL;
   const done = quiz?.answered_today ?? 0;
   const left = Math.max(0, goal - done);
-  const due = totals.new + totals.learn + totals.review;
+  // Without a daily limit every unseen card is available: that isn't "due".
+  const due = (cfg.limits ? totals.new : 0) + totals.learn + totals.review;
   // Any study counts: whichever streak is longer.
   const streak = Math.max(stats?.streak ?? 0, quiz?.day_streak ?? 0);
   const rating = profile?.rating ?? STARTING_RATING;
@@ -149,7 +150,7 @@ function SignedInHome() {
             {ready ? due : '–'}
           </T>
           <T size={13} weight={500} tone="link">
-            {!ready || due > 0 ? 'Review now' : 'All caught up'}
+            {!ready || due > 0 ? 'Review now' : totals.new ? 'Learn new cards' : 'All caught up'}
           </T>
         </Card>
         <Card onPress={() => router.push('/leaderboard')} style={{ flex: 1, gap: 10 }}>

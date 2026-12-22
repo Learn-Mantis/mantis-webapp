@@ -13,6 +13,7 @@ export function GoalCard({ compact }: { compact?: boolean }) {
   const { c } = useTheme();
   const { goal, plan, stats, ready, totals, today, cfg } = useFlashcards();
   const due = totals.new + totals.learn + totals.review;
+  const toReview = totals.learn + totals.review;
   const unit = (n: number) => (plan.unit === 'minutes' ? 'min' : n === 1 ? 'card' : 'cards');
   const weekday = weekdayIndex(new Date(), cfg.dayStartHour);
   // This week, Monday to today (by_day ends today).
@@ -95,7 +96,7 @@ export function GoalCard({ compact }: { compact?: boolean }) {
             onPress={() => router.push('/study/all')}
             icon={today ? undefined : <ArrowRight size={20} strokeWidth={1.75} color={due ? c.onAction : c.fg4} />}
           >
-            {!ready ? 'Loading…' : due ? `Study everything due (${due})` : 'Nothing due'}
+            {!ready ? 'Loading…' : !due ? 'Nothing due' : cfg.limits ? `Study everything due (${due})` : toReview ? `Study now (${toReview} to review)` : 'Study now'}
           </Button>
           <Button variant="ghost" fullWidth icon={<Target size={18} strokeWidth={1.75} color={c.fg2} />} onPress={() => router.push('/goals')}>
             Goals & schedule

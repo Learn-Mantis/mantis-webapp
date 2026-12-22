@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ChevronDown, ChevronRight, Layers, Search } from 'lucide-react-native';
+import { CheckCircle2, ChevronDown, ChevronRight, Download, Layers, Search } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, View } from 'react-native';
 import { CardView } from '@/components/flashcards/CardView';
@@ -14,6 +14,7 @@ import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
 import { deleteCard, deleteDeck, exportDeck, flattenTree, listCards, moreNew, noteCss, removeDeck, resetDeckProgress, setDeckPublic, setSuspended, type CardRow, type CardSort, type CardStatus, type DeckRow } from '@/features/flashcards/api';
 import { CARD_TYPES, cardTypeLabel, type CardType } from '@/features/flashcards/card-types';
+import { cancelDownload, downloadDecks, formatBytes, offlineCards, removeDownloads, useDownloads } from '@/features/flashcards/offline';
 import { saveTextFile } from '@/features/flashcards/export';
 import { useFlashcards } from '@/features/flashcards/store';
 import { subjectName } from '@/lib/config/subjects';
@@ -80,7 +81,8 @@ export default function DeckScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { c } = useTheme();
   const toast = useToast();
-  const { tree, cfg, reload, ready } = useFlashcards();
+  const { tree, cfg, reload, ready, offline } = useFlashcards();
+  const downloads = useDownloads();
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === id), [tree, id]);
   const deck = node?.deck;
   const scope = useMemo(() => (node ? flattenTree([node]) : []), [node]);
@@ -114,7 +116,9 @@ export default function DeckScreen() {
       if (!scopeKey) return;
       const mine = ++request.current;
       try {
-        const list = await listCards(scopeKey.split(','), { search: q, type, status, sort }, p, PAGE);
+        const ids = scopeKey.split(',');
+        const query = { search: q, type, status, sort };
+        const list = (offline && (await offlineCards(ids, query, p, PAGE))) || (await listCards(ids, query, p, PAGE));
         if (mine !== request.current) return; // a newer search has started
         setCards((cur) => (p === 0 ? list : [...(cur ?? []), ...list]));
         setMore(list.length === PAGE);
@@ -126,7 +130,7 @@ export default function DeckScreen() {
         }
       }
     },
-    [scopeKey, toast, type, status, sort],
+    [scopeKey, toast, type, status, sort, offline],
   );
   useEffect(() => {
     const t = setTimeout(() => load(0, search), search ? 250 : 0);
@@ -154,6 +158,21 @@ export default function DeckScreen() {
     );
   }
 
+  // Offline copies: a folder counts as downloaded once every deck in it is.
+  const kept = scope.filter((n) => n.deck.card_count > 0);
+  const saved = kept.filter((n) => downloads.index[n.deck.id]);
+  const savedBytes = saved.reduce((a, n) => a + downloads.index[n.deck.id].bytes, 0);
+  const job = downloads.job?.ids.some((x) => kept.some((n) => n.deck.id === x)) ? downloads.job : null;
+  const downloaded = kept.length > 0 && saved.length === kept.length;
+  const outdated = saved.some((n) => downloads.index[n.deck.id].cards !== n.deck.card_count);
+  const downloadText = job
+    ? `${Math.floor((job.done / (job.total || 1)) * 100)}% · keep Mantis open · tap to stop`
+    : downloaded
+      ? `On this device · ${formatBytes(savedBytes)} · tap to ${outdated ? 'get new cards' : 'refresh'}`
+      : saved.length
+        ? `${saved.length} of ${kept.length} decks on this device · tap to get the rest`
+        : 'Study without internet, images included';
+
   const dueTotal = node.due.new + node.due.learn + node.due.review;
   const extra = moreNew(node, cfg);
   const filtered = Boolean(search || type || status || sort !== 'deck');
@@ -177,6 +196,7 @@ export default function DeckScreen() {
     const inside = scope.length > 1 ? ` and the ${scope.length - 1} ${scope.length === 2 ? 'deck' : 'decks'} inside it` : '';
     if (!(await confirm(`Delete “${deck.title}”?`, `This deletes the deck${inside}, with all cards, for good.`, 'Delete'))) return;
     if (await attempt(() => deleteDeck(deck.id), 'Could not delete')) {
+      removeDownloads(scope.map((n) => n.deck.id)).catch(() => {});
       back();
       reload();
     }
@@ -185,6 +205,7 @@ export default function DeckScreen() {
     if (!deck) return;
     if (!(await confirm(`Remove “${deck.title}”?`, 'It leaves your library. Your progress is kept if you add it again.', 'Remove'))) return;
     if (await attempt(() => removeDeck(deck.id), 'Could not remove')) {
+      removeDownloads(scope.map((n) => n.deck.id)).catch(() => {});
       back();
       reload();
     }
@@ -195,6 +216,20 @@ export default function DeckScreen() {
       await Promise.all([reload(), load(0, search)]);
       toast('Progress reset');
     }
+  }
+  async function onDownload() {
+    if (job) return cancelDownload();
+    if (offline) return toast('Connect to the internet to download', 'error');
+    // Finish a half-done folder; refresh one that's complete.
+    const todo = downloaded ? kept : kept.filter((n) => !downloads.index[n.deck.id]);
+    await attempt(async () => {
+      const r = await downloadDecks(todo.map((n) => ({ id: n.deck.id, cards: n.deck.card_count })));
+      toast(r.cancelled ? 'Download stopped' : r.missing ? `Downloaded, but ${r.missing} ${r.missing === 1 ? 'image is' : 'images are'} missing` : 'Downloaded: you can study this offline');
+    }, 'Download failed');
+  }
+  async function onRemoveDownload() {
+    if (!(await confirm('Remove the download?', 'Frees space on this device. The deck and your progress stay.', 'Remove'))) return;
+    if (await attempt(() => removeDownloads(scope.map((n) => n.deck.id)), 'Could not remove')) toast('Download removed');
   }
   async function onExport() {
     if (!deck || busy) return;
@@ -254,6 +289,19 @@ export default function DeckScreen() {
           <Button variant="ghost" fullWidth onPress={() => router.push(`/study/${deck.id}?mode=practice`)}>
             {node.cards > 200 ? 'Practise 200 random cards (not saved)' : 'Practise all cards (not saved)'}
           </Button>
+        )}
+        {kept.length > 0 && (
+          <Pressable accessibilityRole="button" accessibilityLabel={downloaded ? 'Refresh download' : 'Download deck'} onPress={onDownload} style={{ flexDirection: 'row', alignItems: 'center', gap: 12, borderTopWidth: 1, borderColor: c.line, paddingTop: 16 }}>
+            {downloaded && !job ? <CheckCircle2 size={20} strokeWidth={1.75} color={c.onCorrect} /> : <Download size={20} strokeWidth={1.75} color={c.fg2} />}
+            <View style={{ flex: 1 }}>
+              <T size={15} weight={500}>
+                {job ? 'Downloading…' : downloaded ? 'Downloaded' : folder ? 'Download this folder' : 'Download this deck'}
+              </T>
+              <T size={13} tone="fg3">
+                {downloadText}
+              </T>
+            </View>
+          </Pressable>
         )}
         {deck.description ? (
           <T size={14} tone="fg3">
@@ -378,6 +426,7 @@ export default function DeckScreen() {
             }
           />
         )}
+        {saved.length > 0 && !job && <ListRow title="Remove download" subtitle={`Frees ${formatBytes(savedBytes)} on this device`} chevron divider onPress={onRemoveDownload} />}
         <ListRow title="Export for Anki" subtitle={busy === 'export' ? 'Preparing…' : 'Text file with every card'} chevron divider onPress={onExport} />
         <ListRow title="Reset progress" subtitle="Make every card new again" chevron divider={deck.is_mine || deck.is_saved} onPress={onReset} />
         {deck.is_mine ? (

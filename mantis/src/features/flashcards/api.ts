@@ -1,6 +1,7 @@
 import { typeFilter, type CardType } from './card-types';
 import { supabase, timeZone } from '@/lib/supabase';
 import { escapeHtml } from './html';
+import { progressChanged } from './offline';
 import { DEFAULT_CONFIG, type CardState, type Rating, type SchedConfig, type SchedState } from './scheduler';
 
 /** Data access for flashcards. Content and progress live in Supabase (0006_flashcards.sql). */
@@ -120,6 +121,7 @@ interface SettingsRow {
 function toConfig(r: SettingsRow | null): SchedConfig {
   if (!r) return DEFAULT_CONFIG;
   return {
+    limits: false, // kept with the plan in user metadata: see store
     newPerDay: r.new_per_day,
     reviewsPerDay: r.reviews_per_day,
     learnSteps: r.learn_steps ?? [],
@@ -184,7 +186,7 @@ export interface DeckNode {
 }
 
 /**
- * Nests decks and rolls counts up the tree. The daily limits apply to the deck
+ * Nests decks and rolls counts up the tree. Daily limits (if on) apply to the deck
  * you open: a folder's limit covers a sitting on the whole folder, and (Anki's
  * default) doesn't stop you opening another deck inside it.
  */
@@ -216,9 +218,9 @@ export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
       cards: raw.c,
       unseen: raw.n,
       due: {
-        new: Math.min(raw.n, Math.max(0, cfg.newPerDay - raw.nd)),
+        new: cfg.limits ? Math.min(raw.n, Math.max(0, cfg.newPerDay - raw.nd)) : raw.n,
         learn: raw.l,
-        review: Math.min(raw.r, Math.max(0, cfg.reviewsPerDay - raw.rd)),
+        review: cfg.limits ? Math.min(raw.r, Math.max(0, cfg.reviewsPerDay - raw.rd)) : raw.r,
       },
     };
   };
@@ -478,7 +480,7 @@ export async function studyQueueOfType(deckIds: string[], type: CardType, limits
       .select(`${review}, cards!inner(${fields})`)
       .eq('user_id', await uid())
       .eq('suspended', false)
-      .in('state', ['learning', 'relearning', 'review'])
+      .in('state', ['new', 'learning', 'relearning', 'review']) // 'new' with a row: once suspended
       .lt('due_at', limits.dayEnd.toISOString())
       .in('cards.deck_id', deckIds)
       .or(ofType, { referencedTable: 'cards' })
@@ -560,12 +562,12 @@ export async function studyQueue(deckId: string, limits: { newLimit: number; rev
   return (data as StudyCard[]) ?? [];
 }
 
-/** Today's cards for several top-level decks, each within its own limits. */
-export async function studyQueues(nodes: DeckNode[]): Promise<StudyCard[]> {
+/** Today's cards for several top-level decks, each within its own limits, at most `cap` new and reviews apiece. */
+export async function studyQueues(nodes: DeckNode[], cap = Infinity): Promise<StudyCard[]> {
   const lists = await Promise.all(
     nodes
       .filter((n) => n.due.new + n.due.learn + n.due.review > 0)
-      .map((n) => studyQueue(n.deck.id, { newLimit: n.due.new, reviewLimit: n.due.review })),
+      .map((n) => studyQueue(n.deck.id, { newLimit: Math.min(cap, n.due.new), reviewLimit: Math.min(cap, n.due.review) })),
   );
   return lists.flat();
 }
@@ -622,10 +624,12 @@ export async function setSuspended(cardId: string, suspended: boolean) {
     ? await supabase.from('card_reviews').update({ suspended }).eq('user_id', me).eq('card_id', cardId)
     : await supabase.from('card_reviews').insert({ user_id: me, card_id: cardId, state: 'new', suspended });
   fail(error);
+  progressChanged();
 }
 
 /** Forget a deck's progress (cards become new again). */
 export async function resetDeckProgress(deckIds: string[]) {
+  progressChanged();
   const me = await uid();
   // PostgREST returns at most 1000 rows a page. Deleting shrinks the set, so
   // always read the first page until nothing is left.

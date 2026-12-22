@@ -1,9 +1,11 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Button } from '@/components/ui/controls';
+import { View } from 'react-native';
+import { Button, Toggle } from '@/components/ui/controls';
 import { Picker, TextField } from '@/components/ui/Field';
 import { Page, TopBar } from '@/components/ui/Page';
 import { Card, H2 } from '@/components/ui/surfaces';
+import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
 import { DEFAULT_CONFIG, type SchedConfig } from '@/features/flashcards/scheduler';
 import { useFlashcards } from '@/features/flashcards/store';
@@ -18,12 +20,14 @@ export default function FlashcardSettings() {
   const toast = useToast();
   const { cfg, updateConfig, reload } = useFlashcards();
   const [f, setF] = useState(() => toForm(cfg));
+  const [limits, setLimits] = useState(cfg.limits);
   const [saving, setSaving] = useState(false);
 
   const [formFor, setFormFor] = useState(cfg);
   if (formFor !== cfg) {
     setFormFor(cfg);
     setF(toForm(cfg));
+    setLimits(cfg.limits);
   }
 
   const set = (k: keyof typeof f) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
@@ -37,6 +41,7 @@ export default function FlashcardSettings() {
     setSaving(true);
     try {
       const next: SchedConfig = {
+        limits,
         newPerDay: Math.round(num(f.newPerDay, 0, 9999, 'New cards/day')),
         reviewsPerDay: Math.round(num(f.reviewsPerDay, 0, 99999, 'Maximum reviews/day')),
         learnSteps: steps(f.learnSteps),
@@ -66,10 +71,25 @@ export default function FlashcardSettings() {
     <Page focus>
       <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/flashcards'))} title="Study options" />
 
-      <H2>Daily limits</H2>
+      <H2>Cards per day</H2>
       <Card style={{ gap: 14 }}>
-        <TextField label="New cards/day" keyboardType="number-pad" value={f.newPerDay} onChangeText={set('newPerDay')} hint="For each top-level deck, like Anki. Sub-decks share it." />
-        <TextField label="Maximum reviews/day" keyboardType="number-pad" value={f.reviewsPerDay} onChangeText={set('reviewsPerDay')} />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+          <View style={{ flex: 1 }}>
+            <T size={15} weight={500}>
+              Limit cards per day
+            </T>
+            <T size={13} tone="fg3">
+              {limits ? 'Each deck stops at these numbers' : 'Off: study as many as you like'}
+            </T>
+          </View>
+          <Toggle value={limits} onChange={setLimits} />
+        </View>
+        {limits && (
+          <>
+            <TextField label="New cards/day" keyboardType="number-pad" value={f.newPerDay} onChangeText={set('newPerDay')} hint="For each deck you open." />
+            <TextField label="Maximum reviews/day" keyboardType="number-pad" value={f.reviewsPerDay} onChangeText={set('reviewsPerDay')} />
+          </>
+        )}
         <Picker
           label="New card order"
           value={f.newOrder}
@@ -105,8 +125,11 @@ export default function FlashcardSettings() {
       <Button variant="ghost" fullWidth onPress={() => router.push('/goals')}>
         Goals, schedule and reminders
       </Button>
-      <Button variant="ghost" fullWidth onPress={() => setF(toForm(DEFAULT_CONFIG))}>
-        Restore Anki defaults
+      <Button variant="ghost" fullWidth onPress={() => {
+          setF(toForm(DEFAULT_CONFIG));
+          setLimits(DEFAULT_CONFIG.limits);
+        }}>
+        Restore defaults
       </Button>
     </Page>
   );

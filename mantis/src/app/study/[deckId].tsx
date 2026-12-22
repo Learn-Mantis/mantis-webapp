@@ -15,6 +15,7 @@ import { useToast } from '@/components/ui/toast';
 import { flattenTree, moreNew, practiceCards, setSuspended, studyQueue, studyQueueOfType, studyQueues, toSchedState, type StudyCard } from '@/features/flashcards/api';
 import { cardTypeLabel, isCardType, type CardType } from '@/features/flashcards/card-types';
 import { buriedCards, buryCard } from '@/features/flashcards/bury';
+import { offlinePractice, offlineQueue, withDeadline } from '@/features/flashcards/offline';
 import { flushOutbox, saveAnswer } from '@/features/flashcards/outbox';
 import { cancelLearningReminder, scheduleLearningReminder } from '@/features/flashcards/reminders';
 import { answerCard, formatDelay, previewIntervals, RATINGS, startOfStudyDay, type Rating, type SchedState } from '@/features/flashcards/scheduler';
@@ -22,6 +23,9 @@ import { useFlashcards } from '@/features/flashcards/store';
 import { useTheme } from '@/lib/theme';
 
 const LEARN_AHEAD_MS = 20 * 60_000;
+/** Without a daily limit, cards arrive in batches; the next is fetched when this few are left. */
+const BATCH = 50;
+const REFILL_AT = 10;
 
 type Item = { card: StudyCard; state: SchedState | null };
 type Queue = { learning: Item[]; reviews: Item[]; news: Item[] };
@@ -32,6 +36,19 @@ function bucketOf(s: SchedState | null): Bucket {
   if (!s || s.state === 'new') return 'new';
   if (s.state === 'review') return 'review';
   return 'learn';
+}
+
+/** Asks the server; falls back to downloaded decks when it can't be reached (or straight away when known offline). */
+async function orDownloaded(online: () => Promise<StudyCard[]>, local: () => Promise<StudyCard[] | null>, offline: boolean): Promise<StudyCard[]> {
+  const saved = offline ? await local() : null;
+  if (saved) return saved;
+  try {
+    return await withDeadline(online(), 15_000);
+  } catch (e) {
+    const cards = await local();
+    if (cards) return cards;
+    throw e;
+  }
 }
 
 export default function StudyScreen() {
@@ -69,7 +86,7 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { cfg, tree, rows, reload, goal, plan } = useFlashcards();
+  const { cfg, tree, rows, reload, goal, plan, totals, offline } = useFlashcards();
 
   const all = deckId === 'all';
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === deckId), [tree, deckId]);
@@ -84,6 +101,12 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
   const [initialTotal, setInitialTotal] = useState(0);
   const [failed, setFailed] = useState(false);
   const [goalAtStart] = useState(goal);
+  const [newAtStart] = useState(all ? totals.new : (node?.due.new ?? 0));
+  const [newDone, setNewDone] = useState(0);
+  const seen = useRef(new Set<string>());
+  const refilling = useRef(false);
+  const [exhausted, setExhausted] = useState(false);
+  const toldOffline = useRef(false);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -126,28 +149,48 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
     [pickNext],
   );
 
+  const endless = !cfg.limits && !practice;
+  /** Today's cards from the server; without limits, one batch on top of what's in hand. */
+  const fetchDue = useCallback(
+    async (inHand = 0): Promise<StudyCard[]> => {
+      const cap = endless ? BATCH + inHand : Infinity;
+      if (!all && !node) return [];
+      const dayEnd = startOfStudyDay(new Date(), 1, cfg.dayStartHour);
+      const groups = (all ? tree : [node!]).map((n) => ({
+        deckIds: flattenTree([n]).map((d) => d.deck.id),
+        newLimit: Math.min(cap, Math.max(n.due.new, all ? 0 : more)),
+        reviewLimit: Math.min(cap, n.due.review),
+      }));
+      const { deckIds, ...limits } = groups[0] ?? { deckIds: [], newLimit: 0, reviewLimit: 0 };
+      return orDownloaded(
+        () => (all ? studyQueues(tree, cap) : type ? studyQueueOfType(deckIds, type, { ...limits, dayEnd }) : studyQueue(deckId, limits)),
+        () => offlineQueue(groups, { dayEnd, type, random: cfg.newOrder === 'random' }),
+        offline,
+      );
+    },
+    [endless, all, tree, node, more, type, deckId, cfg.dayStartHour, cfg.newOrder, offline],
+  );
+
   // Load the queue (after sending any answers saved offline).
   useEffect(() => {
     let alive = true;
     cancelLearningReminder().catch(() => {});
     (async () => {
-      await flushOutbox().catch(() => 0);
+      await withDeadline(flushOutbox(), 5000).catch(() => 0);
       try {
+        const scope = (node ? flattenTree([node]) : flattenTree(tree)).map((n) => n.deck.id);
         const buried = practice ? new Set<string>() : await buriedCards();
         const fetched = practice
-          ? await practiceCards((node ? flattenTree([node]) : flattenTree(tree)).map((n) => n.deck.id), true)
-          : all
-            ? await studyQueues(tree)
-            : type && node
-            ? await studyQueueOfType(flattenTree([node]).map((n) => n.deck.id), type, {
-                newLimit: Math.max(node.due.new, more),
-                reviewLimit: node.due.review,
-                dayEnd: startOfStudyDay(new Date(), 1, cfg.dayStartHour),
-              })
-            : await studyQueue(deckId, { newLimit: Math.max(node?.due.new ?? 0, more), reviewLimit: node?.due.review ?? 0 });
+          ? await orDownloaded(
+              () => practiceCards(scope, true),
+              () => offlinePractice(scope),
+              offline,
+            )
+          : await fetchDue();
         if (!alive) return;
         const items = fetched.filter((x) => !buried.has(x.id)).map((card) => ({ card, state: toSchedState(card) }));
         setInitialTotal(items.length);
+        for (const i of items) seen.current.add(i.card.id);
         commit(
           practice
             ? { learning: [], reviews: items, news: [] }
@@ -170,6 +213,44 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
     };
     // Load once per screen; counts from the store are a snapshot at entry.
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // No daily limit: top up before the cards in hand run out.
+  const inHand = reviews.length + news.length;
+  useEffect(() => {
+    if (!endless || loading || failed || inHand > REFILL_AT || refilling.current || exhausted) return;
+    refilling.current = true;
+    (async () => {
+      try {
+        // The server must know these answers, or it would send the same cards again.
+        await withDeadline(flushOutbox(), 5000).catch(() => 0);
+        const buried = await buriedCards();
+        const more = (await fetchDue(REFILL_AT * 2)).filter((x) => !seen.current.has(x.id) && !buried.has(x.id));
+        for (const x of more) seen.current.add(x.id);
+        if (!more.length) {
+          setExhausted(true);
+          return;
+        }
+        const items = more.map((card) => ({ card, state: toSchedState(card) }));
+        const cur = qRef.current;
+        const next: Queue = {
+          learning: [...cur.learning, ...items.filter((i) => bucketOf(i.state) === 'learn')],
+          reviews: [...cur.reviews, ...items.filter((i) => bucketOf(i.state) === 'review')],
+          news: [...cur.news, ...items.filter((i) => bucketOf(i.state) === 'new')],
+        };
+        qRef.current = next;
+        setQ(next);
+        setCurrent((c) => {
+          if (c) return c;
+          shownAt.current = Date.now();
+          return pickNext(next);
+        });
+      } catch {
+        // Offline: the cards in hand still work; the next answer tries again.
+      } finally {
+        refilling.current = false;
+      }
+    })();
+  }, [endless, loading, failed, inHand, exhausted, fetchDue, pickNext]);
 
   // Waiting on learning cards: check every few seconds so they appear when due.
   const waiting = !loading && !current && learning.length > 0;
@@ -224,8 +305,10 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
       const ms = Math.min(60_000, Date.now() - shownAt.current);
       if (Platform.OS !== 'web') Haptics.selectionAsync().catch(() => {});
 
-      saveAnswer({ cardId: current.card.id, rating, prev: current.state, next, timeMs: ms, at: now }).then((r) => {
-        if (r === 'queued') toast('Offline: this answer will sync next time', 'info');
+      saveAnswer({ deckId: current.card.deck_id, cardId: current.card.id, rating, prev: current.state, next, timeMs: ms, at: now }).then((r) => {
+        if (r === 'saved' || toldOffline.current) return;
+        toldOffline.current = true;
+        toast('Offline: your answers are saved here and will sync later', 'info');
       });
 
       const rest = without(current.from, current.card.id);
@@ -235,6 +318,7 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
         rest.learning = [...rest.learning.filter((i) => i.card.id !== current.card.id), { card: current.card, state: next }];
       }
       const key = (['again', 'hard', 'good', 'easy'] as const)[rating - 1];
+      if (current.from === 'news') setNewDone((n) => n + 1);
       setTally((t) => ({ ...t, [key]: t[key] + 1, xp: t.xp + (rating === 1 ? 5 : rating === 2 ? 10 : 15), ms: t.ms + ms }));
       commit(rest);
     },
@@ -282,7 +366,8 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
   const reviewed = tally.again + tally.hard + tally.good + tally.easy;
   const recall = reviewed ? Math.round(((reviewed - tally.again) / reviewed) * 100) : 0;
   const counts = {
-    new: news.length,
+    // All that's left, not just the batch in hand.
+    new: endless && !type && !exhausted ? Math.max(news.length, newAtStart - newDone) : news.length,
     learn: learning.length,
     review: reviews.length,
   };
@@ -291,7 +376,12 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
   const isMine = Boolean(current && rows.find((r) => r.id === current.card.deck_id)?.is_mine);
   const goalDone = goalAtStart.done + (plan.unit === 'minutes' ? Math.floor(tally.ms / 60000) : reviewed);
   const left = counts.new + counts.learn + counts.review;
-  const progress = initialTotal ? Math.min(100, (reviewed / (reviewed + left || 1)) * 100) : 0;
+  const progress = endless ? Math.min(100, (goalDone / goalAtStart.target) * 100) : initialTotal ? Math.min(100, (reviewed / (reviewed + left || 1)) * 100) : 0;
+  // Once, when the goal is reached mid-session.
+  const goalHit = !practice && goalAtStart.done < goalAtStart.target && goalDone >= goalAtStart.target;
+  useEffect(() => {
+    if (goalHit) toast('Today’s goal reached. Keep going, or stop whenever you like.');
+  }, [goalHit, toast]);
   const nextLearn = learning.length ? Math.min(...learning.map((i) => new Date(i.state!.dueAt).getTime())) : null;
 
   return (
@@ -396,7 +486,9 @@ function Session({ deckId, practice, more, type }: { deckId: string; practice: b
                     : nextLearn
                     ? `${learning.length} ${learning.length === 1 ? 'card comes' : 'cards come'} back in ${formatDelay(new Date(clock), new Date(nextLearn).toISOString())}. Stay here or come back later.`
                     : initialTotal === 0
+                      ? cfg.limits
                       ? 'Nothing is due in this deck right now. New cards unlock each day.'
+                      : 'Nothing is left to study here right now.'
                       : `You reviewed ${reviewed} ${reviewed === 1 ? 'card' : 'cards'}. They’ll come back when they’re due.`
                 }
               />

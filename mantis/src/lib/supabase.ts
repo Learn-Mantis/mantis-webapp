@@ -1,5 +1,5 @@
 import 'react-native-url-polyfill/auto';
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
 import { authStorage } from './auth-storage';
 
@@ -25,6 +25,21 @@ if (Platform.OS !== 'web') {
     else supabase.auth.stopAutoRefresh();
   });
 }
+
+/**
+ * The person whose login is saved here. Reading it needs no network: offline,
+ * Supabase can't renew an expired login and reports nobody signed in.
+ */
+export async function storedUser(): Promise<User | null> {
+  if (!url) return null;
+  try {
+    const raw = await authStorage.getItem(`sb-${new URL(url).hostname.split('.')[0]}-auth-token`);
+    return (JSON.parse(raw ?? 'null') as { user?: User } | null)?.user ?? null;
+  } catch {
+    return null;
+  }
+}
+export const storedUserId = async (): Promise<string | undefined> => (await storedUser())?.id;
 
 /** The device's IANA time zone, used for "today" in daily limits and stats. */
 export function timeZone(): string {

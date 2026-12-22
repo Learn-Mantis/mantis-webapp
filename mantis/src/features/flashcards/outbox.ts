@@ -1,23 +1,30 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { supabase } from '@/lib/supabase';
+import { storedUserId } from '@/lib/supabase';
 import { recordAnswer } from './api';
+import { applyAnswer } from './offline';
 
 /**
- * Answers that couldn't reach Supabase (no signal) wait here and are sent on
- * the next refresh, so no review is lost. Each is tagged with who answered:
- * someone else signing in on this device must not receive them.
+ * Every answer is written here first, then sent to Supabase in order. Without a
+ * signal it waits and goes out on a later refresh, so no review is lost. Each is
+ * tagged with who answered: someone else signing in on this device must not
+ * receive them.
  */
 type Answer = Parameters<typeof recordAnswer>[0];
 type Pending = Omit<Answer, 'at'> & { at: string; uid?: string };
 const KEY = 'mantis-answer-outbox-v1';
+const same = (a: Pending, b: Pending) => a.cardId === b.cardId && a.at === b.at;
 
-// One storage operation at a time: two failing answers must not overwrite each other.
-let chain: Promise<unknown> = Promise.resolve();
-function locked<R>(fn: () => Promise<R>): Promise<R> {
-  const run = chain.then(fn, fn);
-  chain = run.catch(() => {});
-  return run;
+/** Runs one task at a time. */
+function queue() {
+  let chain: Promise<unknown> = Promise.resolve();
+  return <R>(fn: () => Promise<R>): Promise<R> => {
+    const run = chain.then(fn, fn);
+    chain = run.catch(() => {});
+    return run;
+  };
 }
+const storing = queue();
+const sending = queue();
 
 async function read(): Promise<Pending[]> {
   try {
@@ -27,43 +34,39 @@ async function read(): Promise<Pending[]> {
   }
 }
 const write = (list: Pending[]) => AsyncStorage.setItem(KEY, JSON.stringify(list));
-const me = async () => (await supabase.auth.getSession()).data.session?.user.id;
+const drop = (p: Pending) => storing(async () => write((await read()).filter((x) => !same(x, p))));
 
-export async function saveAnswer(input: Answer): Promise<'saved' | 'queued'> {
-  try {
-    await recordAnswer(input);
-    return 'saved';
-  } catch {
-    const uid = await me();
-    await locked(async () => write([...(await read()), { ...input, at: input.at.toISOString(), uid }]));
-    return 'queued';
-  }
+/** This person's answers that haven't reached the server yet. */
+export async function unsentAnswers(): Promise<Pending[]> {
+  const uid = await storedUserId();
+  return (await storing(read)).filter((p) => !p.uid || p.uid === uid);
+}
+
+export async function saveAnswer({ deckId, ...input }: Answer & { deckId: string }): Promise<'saved' | 'queued'> {
+  const p: Pending = { ...input, at: input.at.toISOString(), uid: await storedUserId() };
+  await Promise.all([storing(async () => write([...(await read()), p])), applyAnswer(deckId, input.cardId, input.next).catch(() => {})]);
+  await flushOutbox();
+  return (await storing(read)).some((x) => same(x, p)) ? 'queued' : 'saved';
 }
 
 export function flushOutbox(): Promise<number> {
-  return locked(async () => {
-    const list = await read();
-    if (!list.length) return 0;
-    const uid = await me();
-    const left: Pending[] = [];
+  return sending(async () => {
+    const uid = await storedUserId();
     let sent = 0;
-    let offline = false;
-    for (const p of list) {
-      if (offline || (p.uid && p.uid !== uid)) {
-        left.push(p);
-        continue;
-      }
+    for (const p of await storing(read)) {
+      if (p.uid && p.uid !== uid) continue;
       try {
         await recordAnswer({ ...p, at: new Date(p.at) });
+        await drop(p);
         sent++;
       } catch (e) {
+        const message = e instanceof Error ? e.message : '';
         // The card is gone: nothing to save it against.
-        if (e instanceof Error && e.message.includes('card_not_found')) continue;
-        left.push(p);
-        offline = true; // keep the order; the rest would fail too
+        if (message.includes('card_not_found')) await drop(p);
+        // No signal: the rest would fail too. Anything else is about this answer only.
+        else if (/fetch|network|timed? ?out|abort|load failed|connection/i.test(message)) break;
       }
     }
-    await write(left);
     return sent;
   });
 }

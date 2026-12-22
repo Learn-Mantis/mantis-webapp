@@ -4,6 +4,7 @@ import { WebView } from 'react-native-webview';
 import { useTheme } from '@/lib/theme';
 import type { StudyCard } from '@/features/flashcards/api';
 import { cardDocument } from '@/features/flashcards/card-html';
+import { withLocalMedia } from '@/features/flashcards/offline-files';
 
 interface Props {
   card: StudyCard;
@@ -24,7 +25,7 @@ true;`;
 /** Renders an Anki card's HTML (Android / iOS). */
 export function CardView({ card, side, onTap }: Props) {
   const { c, theme } = useTheme();
-  const html = useMemo(() => cardDocument(card, side, c, theme === 'dark'), [card, side, c, theme]);
+  const html = useMemo(() => withLocalMedia(cardDocument(card, side, c, theme === 'dark')), [card, side, c, theme]);
   return (
     <View style={styles.wrap}>
       <WebView

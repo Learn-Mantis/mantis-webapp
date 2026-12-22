@@ -43,7 +43,7 @@ export default function GoalsScreen() {
 function Form() {
   const { c } = useTheme();
   const toast = useToast();
-  const { plan: saved, updatePlan, tree, cfg, updateConfig, stats, totals } = useFlashcards();
+  const { plan: saved, updatePlan, tree, cfg, stats, totals } = useFlashcards();
   const [plan, setPlan] = useState<StudyPlan>(saved);
   const [target, setTarget] = useState(String(saved.target));
   const [paceDeck, setPaceDeck] = useState('');
@@ -58,13 +58,11 @@ function Form() {
   const decks = flattenTree(tree).filter((n) => n.deck.kind !== 'mistakes' && n.cards > 0);
   const deckOptions = decks.map((n) => ({ value: n.deck.id, label: `${'   '.repeat(n.depth)}${n.deck.title}` }));
 
-  // Pace: new cards a day to see every unstudied card by the date. The daily
-  // limit applies per top-level deck, so the biggest one sets it.
+  // Pace: new cards a day to see every unstudied card by the date.
   const chosen = paceDeck ? decks.filter((n) => n.deck.id === paceDeck) : tree.filter((n) => n.deck.kind !== 'mistakes');
   const unseen = chosen.reduce((a, n) => a + n.unseen, 0);
   const studyDays = plan.finishBy ? studyDaysUntil(plan, plan.finishBy) : 0;
-  const perDeck = studyDays ? Math.max(0, ...chosen.map((n) => Math.ceil(n.unseen / studyDays))) : 0;
-  const perDay = studyDays ? chosen.reduce((a, n) => a + Math.ceil(n.unseen / studyDays), 0) : 0;
+  const perDay = studyDays ? Math.ceil(unseen / studyDays) : 0;
 
   async function save() {
     const n = Number(target);
@@ -90,15 +88,6 @@ function Form() {
       toast(e instanceof Error ? e.message : 'Could not save', 'error');
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function applyPace() {
-    try {
-      await updateConfig({ ...cfg, newPerDay: Math.min(9999, perDeck) });
-      toast(`New cards set to ${perDeck} a day per deck`);
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not save', 'error');
     }
   }
 
@@ -187,9 +176,20 @@ function Form() {
               <T size={14} tone="fg2">
                 {`${unseen.toLocaleString()} unseen cards over ${studyDays} study ${studyDays === 1 ? 'day' : 'days'}: about ${perDay.toLocaleString()} new cards a day.`}
               </T>
-              <Button variant="soft" fullWidth disabled={cfg.newPerDay === perDeck} onPress={applyPace}>
-                {cfg.newPerDay === perDeck ? `Set to ${perDeck} new a day per deck` : `Use ${perDeck} new a day per deck`}
-              </Button>
+              {perDay <= 2000 && (
+                <Button
+                  variant="soft"
+                  fullWidth
+                  disabled={plan.unit === 'cards' && target === String(perDay)}
+                  onPress={() => {
+                    patch({ unit: 'cards' });
+                    setTarget(String(perDay));
+                    toast(`Daily goal set to ${perDay}. Tap Save to keep it.`);
+                  }}
+                >
+                  {`Make ${perDay} cards my daily goal`}
+                </Button>
+              )}
               <T size={12} tone="fg3">
                 Every new card also brings several reviews over the following weeks, so expect more than this in total.
               </T>
@@ -255,7 +255,7 @@ function Form() {
         Save
       </Button>
       <Button variant="ghost" fullWidth onPress={() => router.push('/flashcard-settings')}>
-        Anki options (limits, steps, intervals)
+        Study options (limits, steps, intervals)
       </Button>
     </>
   );

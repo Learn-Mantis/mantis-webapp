@@ -22,6 +22,10 @@
     </script>
   </head>
   <body>
+    <script>
+      // Opens without a connection once it has been visited (not in development).
+      if ('serviceWorker' in navigator && location.hostname !== 'localhost') addEventListener('load', function () { navigator.serviceWorker.register('/sw.js').catch(function () {}); });
+    </script>
     <noscript>You need to enable JavaScript to run Mantis.</noscript>
     <div id="root"></div>
   </body>

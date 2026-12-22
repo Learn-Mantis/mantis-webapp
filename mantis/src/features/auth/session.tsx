@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, ty
 import { Platform } from 'react-native';
 import { webUrl } from '@/lib/site';
 import { remembersLogin } from '@/lib/auth-storage';
-import { supabase, supabaseConfigured } from '@/lib/supabase';
+import { storedUser, supabase, supabaseConfigured } from '@/lib/supabase';
 import { flushOutbox } from '@/features/flashcards/outbox';
 import { mergeStoredGuest } from './guest';
 
@@ -43,8 +43,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!supabaseConfigured) return;
+    let settled = false;
+    // Offline with an expired login: still the same person, just unable to renew it yet.
+    const showSaved = () =>
+      storedUser().then((saved) => {
+        if (saved) setSessionUser((cur) => cur ?? saved);
+        setLoading(false);
+      });
+    // Renewing can hang for half a minute on a dead connection.
+    const slow = setTimeout(() => !settled && showSaved(), 3000);
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       const next = session?.user ?? null;
+      if (event === 'INITIAL_SESSION' && !next) {
+        settled = true;
+        showSaved();
+        return;
+      }
+      settled = true;
       setSessionUser(next);
       if (event === 'INITIAL_SESSION') setLoading(false);
       if (event === 'SIGNED_IN' && next && !next.is_anonymous && !remembersLogin()) {
@@ -66,7 +81,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         }, 0);
       }
     });
-    return () => sub.subscription.unsubscribe();
+    return () => {
+      clearTimeout(slow);
+      sub.subscription.unsubscribe();
+    };
   }, []);
 
   const signIn = useCallback(async (email: string, password: string) => {

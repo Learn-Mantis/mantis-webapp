@@ -23,7 +23,7 @@ export default function FlashcardsScreen() {
   const { c } = useTheme();
   const toast = useToast();
   const params = useLocalSearchParams<{ tab?: string; at?: string }>();
-  const { tree, rows, ready, error, reload, collapsed, setAllCollapsed } = useFlashcards();
+  const { tree, rows, ready, error, offline, reload, collapsed, setAllCollapsed } = useFlashcards();
   const [tab, setTab] = useState<Tab>(params.tab === 'mistakes' ? 'mistakes' : 'decks');
   const [menu, setMenu] = useState<Menu>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -96,6 +96,11 @@ export default function FlashcardsScreen() {
 
       {tab === 'decks' ? (
         <>
+          {offline && (
+            <T size={13} tone="fg3" align="center">
+              You’re offline. Downloaded decks still work, and your answers sync later.
+            </T>
+          )}
           <GoalCard />
           {error && !library.length ? (
             <Card>

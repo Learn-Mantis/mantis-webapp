@@ -45,6 +45,8 @@ export interface SchedConfig {
   intervalModifier: number;
   maxInterval: number; // days
   dayStartHour: number;
+  /** Off: study as many cards as you like. On: the two limits below apply. */
+  limits: boolean;
   newPerDay: number;
   reviewsPerDay: number;
   newOrder: 'sequential' | 'random';
@@ -61,6 +63,7 @@ export const DEFAULT_CONFIG: SchedConfig = {
   intervalModifier: 1,
   maxInterval: 36500,
   dayStartHour: 4,
+  limits: false,
   newPerDay: 20,
   reviewsPerDay: 200,
   newOrder: 'sequential',

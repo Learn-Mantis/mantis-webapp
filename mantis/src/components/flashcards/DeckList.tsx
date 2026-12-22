@@ -4,6 +4,7 @@ import { Pressable, useWindowDimensions, View } from 'react-native';
 import { Card } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import type { DeckNode } from '@/features/flashcards/api';
+import { useDownloads } from '@/features/flashcards/offline';
 import { useFlashcards } from '@/features/flashcards/store';
 import { useTheme } from '@/lib/theme';
 
@@ -22,6 +23,7 @@ function visible(nodes: DeckNode[], collapsed: Set<string>): DeckNode[] {
 export function DeckList({ nodes }: { nodes: DeckNode[] }) {
   const { c } = useTheme();
   const { collapsed, toggleCollapsed } = useFlashcards();
+  const downloads = useDownloads().index;
   const { width } = useWindowDimensions();
   const col = width < 480 ? 34 : 48;
   const rows = visible(nodes, collapsed);
@@ -69,7 +71,7 @@ export function DeckList({ nodes }: { nodes: DeckNode[] }) {
                   {n.deck.title}
                 </T>
                 <T size={12} lh={17} tone="fg3" numberOfLines={1}>
-                  {`${n.cards.toLocaleString()} ${n.cards === 1 ? 'card' : 'cards'}${folder ? ` · ${n.children.length} ${n.children.length === 1 ? 'deck' : 'decks'}` : ''}`}
+                  {`${n.cards.toLocaleString()} ${n.cards === 1 ? 'card' : 'cards'}${folder ? ` · ${n.children.length} ${n.children.length === 1 ? 'deck' : 'decks'}` : ''}${downloads[n.deck.id] ? ' · downloaded' : ''}`}
                 </T>
               </View>
               <View style={{ flexDirection: 'row' }}>
