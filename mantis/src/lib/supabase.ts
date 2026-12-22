@@ -1,17 +1,17 @@
 import 'react-native-url-polyfill/auto';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { AppState, Platform } from 'react-native';
+import { authStorage } from './auth-storage';
 
 const url = process.env.EXPO_PUBLIC_SUPABASE_URL;
 const anon = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 
 export const supabaseConfigured = Boolean(url && anon);
 
-/** Singleton client. Sessions persist in AsyncStorage (localStorage on web). */
+/** Singleton client. Sessions persist on the device: see auth-storage. */
 export const supabase: SupabaseClient = createClient(url ?? 'https://placeholder.supabase.co', anon ?? 'placeholder', {
   auth: {
-    storage: AsyncStorage,
+    storage: authStorage,
     autoRefreshToken: true,
     persistSession: true,
     detectSessionInUrl: Platform.OS === 'web',

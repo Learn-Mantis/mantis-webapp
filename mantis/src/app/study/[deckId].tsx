@@ -21,10 +21,6 @@ import { useFlashcards } from '@/features/flashcards/store';
 import { useTheme } from '@/lib/theme';
 
 const LEARN_AHEAD_MS = 20 * 60_000;
-const PRACTICE: { rating: Rating; label: string }[] = [
-  { rating: 1, label: 'Again' },
-  { rating: 3, label: 'Got it' },
-];
 
 type Item = { card: StudyCard; state: SchedState | null };
 type Queue = { learning: Item[]; reviews: Item[]; news: Item[] };
@@ -209,7 +205,8 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
         const rest = without(current.from, current.card.id);
         // Missed: it comes round again at the end.
         if (rating === 1) rest.reviews = [...rest.reviews, { card: current.card, state: null }];
-        setTally((t) => ({ ...t, [rating === 1 ? 'again' : 'good']: t[rating === 1 ? 'again' : 'good'] + 1 }));
+        const k = (['again', 'hard', 'good', 'easy'] as const)[rating - 1];
+        setTally((t) => ({ ...t, [k]: t[k] + 1 }));
         commit(rest);
         return;
       }
@@ -248,11 +245,11 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
         return;
       }
       const n = Number(e.key);
-      if (n >= 1 && n <= (practice ? 2 : 4)) grade((practice && n === 2 ? 3 : n) as Rating);
+      if (n >= 1 && n <= 4) grade(n as Rating);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [grade, menu, editing, practice]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [grade, menu, editing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function close() {
     reload();
@@ -337,7 +334,7 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
             <View style={{ gap: 8, paddingBottom: Math.max(insets.bottom, 20), paddingTop: 4 }}>
               {side === 'back' ? (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {(practice ? PRACTICE : RATINGS).map(({ rating, label }) => (
+                  {RATINGS.map(({ rating, label }) => (
                     <Pressable
                       key={rating}
                       onPress={() => grade(rating)}
@@ -371,7 +368,7 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
               )}
               {Platform.OS === 'web' && (
                 <T size={12} tone="fg4" align="center">
-                  {`Space to flip · 1–${practice ? 2 : 4} to grade · Esc to leave`}
+                  Space to flip · 1–4 to grade · Esc to leave
                 </T>
               )}
             </View>

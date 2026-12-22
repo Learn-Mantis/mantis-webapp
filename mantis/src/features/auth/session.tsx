@@ -3,6 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 import { webUrl } from '@/lib/site';
+import { remembersLogin } from '@/lib/auth-storage';
 import { supabase, supabaseConfigured } from '@/lib/supabase';
 import { flushOutbox } from '@/features/flashcards/outbox';
 import { mergeStoredGuest } from './guest';
@@ -46,6 +47,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       const next = session?.user ?? null;
       setSessionUser(next);
       if (event === 'INITIAL_SESSION') setLoading(false);
+      if (event === 'SIGNED_IN' && next && !next.is_anonymous && !remembersLogin()) {
+        setNotice('This browser isn’t saving your login, so you’ll need to log in again next time. Try Chrome or Edge outside private mode.');
+      }
       if (next && !next.is_anonymous && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') && !merging.current) {
         merging.current = true;
         // Supabase advises not awaiting other calls inside this callback.

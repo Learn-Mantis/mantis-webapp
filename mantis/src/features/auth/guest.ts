@@ -24,7 +24,10 @@ export function ensurePlayer(): Promise<BattleProfile> {
 
 async function createPlayer(): Promise<BattleProfile> {
   if (!supabaseConfigured) throw new BattleApiError('not_configured')
-  const { data } = await supabase.auth.getSession()
+  const { data, error: unreadable } = await supabase.auth.getSession()
+  // Couldn't refresh the login (offline, server busy): that is not "signed out",
+  // and a guest session here would replace the person's account.
+  if (unreadable) throw unreadable
   if (!data.session) {
     const { error } = await supabase.auth.signInAnonymously()
     if (error) throw new BattleApiError('guest_disabled')
