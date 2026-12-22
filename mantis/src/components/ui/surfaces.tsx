@@ -181,7 +181,8 @@ export function ProgressRing({ progress, size = 72, stroke = 6, color, children 
           cx={size / 2}
           cy={size / 2}
           r={r}
-          stroke={color ?? c.accent}
+          // A round cap would draw a dot at 0%.
+          stroke={pct > 0 ? (color ?? c.accent) : 'none'}
           strokeWidth={stroke}
           fill="none"
           strokeLinecap="round"

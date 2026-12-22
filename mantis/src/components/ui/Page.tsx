@@ -48,6 +48,8 @@ export function Page({
     >
       {children}
     </ScrollView>
+    {/* Scrolled content must not show through behind the clock. */}
+    {insets.top > 0 && <View style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: c.app }} />}
     {footer && (
       <View style={{ width: '100%', maxWidth, alignSelf: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 20) }}>{footer}</View>
     )}

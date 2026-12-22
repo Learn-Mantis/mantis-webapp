@@ -16,7 +16,7 @@ const ITEMS: Record<string, { label: string; icon: LucideIcon }> = {
 
 /** Phone tab bar: 64px, pill behind the active icon (as on the web app). */
 function TabBar({ state, navigateToTab }: { state: { index: number; routes: { key: string; name: string }[] }; navigateToTab: (routeKey: string) => void }) {
-  const { c } = useTheme();
+  const { c, theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { tabBar } = useChrome();
   if (!tabBar) return null;
@@ -36,7 +36,8 @@ function TabBar({ state, navigateToTab }: { state: { index: number; routes: { ke
               onPress={() => navigateToTab(route.key)}
               style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 3 }}
             >
-              <View style={{ height: 28, width: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.actionSoft : 'transparent' }}>
+              {/* key: Android drops the rounding when this background changes in place. */}
+              <View key={`${on}-${theme}`} style={{ height: 28, width: 52, borderRadius: 14, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? c.actionSoft : 'transparent' }}>
                 <Icon size={20} strokeWidth={on ? 2 : 1.75} color={on ? c.onActionSoft : c.fg3} />
               </View>
               <T size={11} lh={14} weight={on ? 600 : 500} tone={on ? 'fg' : 'fg3'}>

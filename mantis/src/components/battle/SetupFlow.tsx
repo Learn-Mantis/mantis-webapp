@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Bot, Handshake, Hourglass, Link2, Search, Timer, Trophy, UserSearch, Zap, type LucideIcon } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, BackHandler, View } from 'react-native';
@@ -132,13 +132,15 @@ export function SetupFlow({ preset }: { preset?: SetupPreset }) {
     else setStep(MAIN_STEPS[i - 1]);
   }, [step, cancelSearch, router]);
 
-  useEffect(() => {
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      back();
-      return true;
-    });
-    return () => sub.remove();
-  }, [back]);
+  useFocusEffect(
+    useCallback(() => {
+      const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+        back();
+        return true;
+      });
+      return () => sub.remove();
+    }, [back]),
+  );
 
   async function fallback(to: 'bot' | 'challenge') {
     const s = matchmaking.settings;

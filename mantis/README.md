@@ -58,7 +58,7 @@ For the phone, also add `mantis://auth/callback` as a redirect URL.
 ```powershell
 # bump version and android.versionCode in app.json first
 npx expo prebuild -p android --clean
-cd android; ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
+cd android; ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
 ```
 
 **On Windows**, the C++ build needs a CMake whose `ninja` handles long paths

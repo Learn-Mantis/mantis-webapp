@@ -24,7 +24,8 @@ export function useStartBattle() {
       try {
         await ensurePlayer()
         const id = await create()
-        router.push(playPath(id))
+        // Replace the setup (or old results) screen: Back from a battle goes to the hub.
+        router.replace(playPath(id))
         return id
       } catch (e) {
         toast(e instanceof BattleApiError ? e.message : 'Could not start the battle. Please try again.', 'error')
