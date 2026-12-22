@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Mantis</title>
+    <meta name="description" content="Flashcards, live quiz battles and statistics for NEET-PG and INI-CET." />
+    <meta name="theme-color" content="#F7F6F2" />
+    <link rel="manifest" href="/mantis-webapp/manifest.json" />
+    <link rel="apple-touch-icon" href="/mantis-webapp/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Mantis" />
+    <style id="expo-reset">
+      html, body { height: 100%; }
+      html { background-color: #f7f6f2; } body { overflow: hidden; }
+      #root { display: flex; height: 100%; flex: 1; }
+      [role='button']:focus-visible, [role='link']:focus-visible, [role='tab']:focus-visible, [tabindex='0']:focus-visible { outline: 2px solid #3f9438; outline-offset: 2px; }
+    </style>
+    <script>
+      // Dark theme before first paint, so it never flashes white.
+      try { if (localStorage.getItem('mantis-theme-v2') === 'dark') document.documentElement.style.cssText = 'color-scheme:dark;background:#1a1c24'; } catch (e) {}
+    </script>
+  <meta name="theme-color" content="#F7F6F2">
+<link rel="icon" href="/mantis-webapp/favicon.ico"/></head>
+  <body>
+    <script>
+      // Opens without a connection once it has been visited (not in development).
+      if ('serviceWorker' in navigator && location.hostname !== 'localhost') addEventListener('load', function () { navigator.serviceWorker.register('/mantis-webapp/sw.js').catch(function () {}); });
+    </script>
+    <noscript>You need to enable JavaScript to run Mantis.</noscript>
+    <div id="root"></div>
+  <script src="/mantis-webapp/_expo/static/js/web/__expo-metro-runtime-a75cbb0a3bb0b930e7b6db73a09a7b53.js" defer></script><script src="/mantis-webapp/_expo/static/js/web/__common-ce05af75626c80b049732852cde4cd60.js" defer></script><script src="/mantis-webapp/_expo/static/js/web/entry-e37bf156486ede00c8ff93d55a98724f.js" defer></script>
+</body>
+</html>
