@@ -1,7 +1,10 @@
 # Mantis app (Expo: Android + web)
 
-Flashcards with Anki's scheduling, stored in Supabase so every phone and the
-website share the same decks and progress.
+Flashcards with Anki's scheduling, live 1v1 quiz battles and statistics. Everything
+is in Supabase, so phones and the website share the same decks, battles and progress.
+
+- **Web app:** https://learn-mantis.github.io/mantis-webapp/ (install it from the browser's address bar on Windows, or "Add to Home screen" on a phone)
+- **Android:** the APK under GitHub Releases
 
 ## One-time Supabase setup
 
@@ -35,9 +38,25 @@ npx expo start --web    # the website
 `.env.local` needs `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_ANON_KEY`
 (see `.env.example`).
 
+## Publishing the web app
+
+```powershell
+npm run deploy:web      # builds and pushes to GitHub Pages (gh-pages branch)
+```
+
+To host it elsewhere, `npm run build:web` writes a static site to `dist/` (send
+unknown paths to `index.html`; the root `vercel.json` does this on Vercel). Then set
+`EXPO_PUBLIC_WEB_URL` before building the APK so challenge links use that address,
+and add `<address>/**` under Supabase → Authentication → URL Configuration → Redirect
+URLs, which password-reset and Google sign-in links need.
+
+Google sign-in: switch the provider on in Supabase and the button appears by itself.
+For the phone, also add `mantis://auth/callback` as a redirect URL.
+
 ## Building the APK
 
 ```powershell
+# bump version and android.versionCode in app.json first
 npx expo prebuild -p android --clean
 cd android; ./gradlew assembleRelease -PreactNativeArchitectures=arm64-v8a,armeabi-v7a
 ```

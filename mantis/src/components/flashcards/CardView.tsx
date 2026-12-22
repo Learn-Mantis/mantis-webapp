@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Linking, StyleSheet, View } from 'react-native';
 import { WebView } from 'react-native-webview';
 import { useTheme } from '@/lib/theme';
 import type { StudyCard } from '@/features/flashcards/api';
@@ -36,6 +36,12 @@ export function CardView({ card, side, onTap }: Props) {
         onMessage={(e) => e.nativeEvent.data === 'tap' && onTap?.()}
         mixedContentMode="always"
         setSupportMultipleWindows={false}
+        // Links open in the browser, never inside the card.
+        onShouldStartLoadWithRequest={(r) => {
+          if (!/^https?:/i.test(r.url)) return true;
+          Linking.openURL(r.url).catch(() => {});
+          return false;
+        }}
         showsVerticalScrollIndicator={false}
         mediaPlaybackRequiresUserAction={false}
         androidLayerType="hardware"

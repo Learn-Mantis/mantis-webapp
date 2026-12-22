@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mantis",
     "slug": "mantis",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "orientation": "portrait",
     "icon": "./assets/brand/mantis-app-icon-512.png",
     "scheme": "mantis",
@@ -14,13 +14,14 @@
     "android": {
       "package": "app.mantis.study",
       "adaptiveIcon": {
-        "backgroundColor": "#F7F6F2",
-        "foregroundImage": "./assets/brand/mantis-app-icon-512.png"
+        "backgroundColor": "#1A1C24",
+        "foregroundImage": "./public/icons/maskable-512.png"
       },
       "permissions": [
         "android.permission.POST_NOTIFICATIONS"
       ],
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "versionCode": 2
     },
     "web": {
       "output": "single",
@@ -42,11 +43,13 @@
       [
         "expo-notifications",
         {
-          "color": "#267333"
+          "color": "#267333",
+          "icon": "./assets/brand/notification.png"
         }
       ],
       "expo-font",
-      "expo-sqlite"
+      "expo-sqlite",
+      "expo-sharing"
     ],
     "experiments": {
       "typedRoutes": true,

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Platform } from 'react-native';
 
 /**
  * Mantis design tokens, ported 1:1 from the web app's globals.css.
@@ -199,6 +200,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then((v) => v === 'dark' && setThemeState('dark'));
   }, []);
+
+  // The browser's own parts (scrollbars, overscroll, title bar) follow along.
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const c = theme === 'dark' ? DARK : LIGHT;
+    document.documentElement.style.colorScheme = theme;
+    document.body.style.backgroundColor = c.app;
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', c.app);
+  }, [theme]);
 
   const setTheme = useCallback((t: Theme) => {
     setThemeState(t);

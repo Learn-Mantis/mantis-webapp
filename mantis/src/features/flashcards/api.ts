@@ -1,4 +1,5 @@
 import { supabase, timeZone } from '@/lib/supabase';
+import { escapeHtml } from './html';
 import { DEFAULT_CONFIG, type CardState, type Rating, type SchedConfig, type SchedState } from './scheduler';
 
 /** Data access for flashcards. Content and progress live in Supabase (0006_flashcards.sql). */
@@ -59,7 +60,10 @@ export interface CardRow {
   mnemonic: string | null;
   subject: string | null;
   front_html: string | null;
+  back_html: string | null;
   position: number;
+  /** The person's own scheduling row (none = never studied). */
+  card_reviews?: { state: CardState; interval_days: number; due_at: string; lapses: number; suspended: boolean }[];
 }
 
 export interface Stats {
@@ -174,9 +178,14 @@ export interface DeckNode {
   /** Whole subtree, with today's limits applied (what Anki shows). */
   due: { new: number; learn: number; review: number };
   cards: number;
+  /** Cards never studied, ignoring the daily limit. */
+  unseen: number;
 }
 
-/** Nests decks and rolls counts up the tree, applying the daily limits per deck. */
+/**
+ * Nests decks and rolls counts up the tree. The daily limits apply to every
+ * deck and, as in Anki, a sub-deck can't offer more than its parent has left.
+ */
 export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
   const byParent = new Map<string | null, DeckRow[]>();
   const ids = new Set(rows.map((r) => r.id));
@@ -203,6 +212,7 @@ export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
       children: kids,
       raw,
       cards: raw.c,
+      unseen: raw.n,
       due: {
         new: Math.min(raw.n, Math.max(0, cfg.newPerDay - raw.nd)),
         learn: raw.l,
@@ -210,7 +220,15 @@ export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
       },
     };
   };
-  return (byParent.get(null) ?? []).map((d) => build(d, 0));
+  const cap = (n: DeckNode) => {
+    for (const k of n.children) {
+      k.due.new = Math.min(k.due.new, n.due.new);
+      k.due.review = Math.min(k.due.review, n.due.review);
+      cap(k);
+    }
+    return n;
+  };
+  return (byParent.get(null) ?? []).map((d) => cap(build(d, 0)));
 }
 type Raw = { n: number; l: number; r: number; nd: number; rd: number; c: number };
 
@@ -286,9 +304,12 @@ export async function moveDeck(deck: DeckRow, folderId: string | null) {
   fail(error);
 }
 
-/** Lets friends find your deck under Browse decks. */
-export async function setDeckPublic(deckId: string, isPublic: boolean) {
-  const { error } = await supabase.from('decks').update({ is_public: isPublic }).eq('id', deckId);
+/**
+ * Lets friends find your deck under Browse decks. Sub-decks are switched too:
+ * people can only read decks that are public themselves.
+ */
+export async function setDeckPublic(deckIds: string[], isPublic: boolean) {
+  const { error } = await supabase.from('decks').update({ is_public: isPublic }).in('id', deckIds);
   fail(error);
 }
 
@@ -361,18 +382,35 @@ export async function importCards(
   }
 }
 
-export async function updateCard(id: string, c: CardInput) {
+/** Images and audio in a card's HTML, kept when its text is edited. */
+function mediaOf(html: string | null | undefined): string {
+  return (html?.match(/<img\b[^>]*>|<audio\b[\s\S]*?<\/audio>/gi) ?? []).join('');
+}
+
+export async function updateCard(card: Pick<CardRow, 'id' | 'front' | 'back' | 'front_html' | 'back_html'>, c: CardInput) {
+  const front = c.front.trim();
+  const back = c.back.trim();
+  // Imported cards are shown from their HTML: rebuild it from the new text, or
+  // the edit would never be visible.
+  let html = {};
+  if (card.front_html && (front !== card.front.trim() || back !== card.back.trim())) {
+    const frontMedia = mediaOf(card.front_html);
+    const backMedia = mediaOf(card.back_html).replace(frontMedia, '');
+    const front_html = `${escapeHtml(front)}${frontMedia && `<br>${frontMedia}`}`;
+    html = { front_html, back_html: `${front_html}<hr id="answer">${escapeHtml(back)}${backMedia && `<br>${backMedia}`}` };
+  }
   const { error } = await supabase
     .from('cards')
     .update({
-      front: c.front.trim(),
-      back: c.back.trim(),
+      front,
+      back,
+      ...html,
       explanation: c.explanation?.trim() || null,
       clinical_pearl: c.clinicalPearl?.trim() || null,
       mnemonic: c.mnemonic?.trim() || null,
       updated_at: new Date().toISOString(),
     })
-    .eq('id', id);
+    .eq('id', card.id);
   fail(error);
 }
 
@@ -381,17 +419,51 @@ export async function deleteCard(id: string) {
   fail(error);
 }
 
-export async function listCards(deckId: string, search = '', page = 0, pageSize = 50): Promise<CardRow[]> {
+/** Cards of one or more decks, with the person's own scheduling state. */
+export async function listCards(deckIds: string[], search = '', page = 0, pageSize = 50): Promise<CardRow[]> {
   let q = supabase
     .from('cards')
-    .select('id, deck_id, front, back, explanation, clinical_pearl, mnemonic, subject, front_html, position')
-    .eq('deck_id', deckId)
+    .select('id, deck_id, front, back, explanation, clinical_pearl, mnemonic, subject, front_html, back_html, position, card_reviews(state, interval_days, due_at, lapses, suspended)')
+    .in('deck_id', deckIds)
     .order('position')
+    .order('id')
     .range(page * pageSize, page * pageSize + pageSize - 1);
-  if (search.trim()) q = q.or(`front.ilike.%${search.trim()}%,back.ilike.%${search.trim()}%`);
+  const term = search.trim().replace(/[\\%_]/g, (m) => `\\${m}`).replace(/["\\]/g, (m) => `\\${m}`);
+  // Quoted, so commas and brackets in the search text can't break the filter.
+  if (term) q = q.or(`front.ilike."%${term}%",back.ilike."%${term}%"`);
   const { data, error } = await q;
   fail(error);
   return (data as CardRow[]) ?? [];
+}
+
+/** The note-type CSS an imported card is styled with. */
+export async function noteCss(cardId: string): Promise<string | null> {
+  const { data, error } = await supabase.from('cards').select('note_types(css)').eq('id', cardId).single();
+  fail(error);
+  return (data as unknown as { note_types: { css: string } | null }).note_types?.css ?? null;
+}
+
+/** Up to `limit` cards for practice (no scheduling), shuffled if asked. */
+export async function practiceCards(deckIds: string[], shuffle: boolean, limit = 200): Promise<StudyCard[]> {
+  const { count } = await supabase.from('cards').select('id', { count: 'exact', head: true }).in('deck_id', deckIds);
+  const start = shuffle && (count ?? 0) > limit ? Math.floor(Math.random() * ((count ?? 0) - limit)) : 0;
+  const { data, error } = await supabase
+    .from('cards')
+    .select('id, deck_id, front, back, front_html, back_html, explanation, clinical_pearl, mnemonic, subject, tags, note_types(css), card_reviews(suspended)')
+    .in('deck_id', deckIds)
+    .order('position')
+    .order('id')
+    .range(start, start + limit - 1);
+  fail(error);
+  const rows = (data ?? []) as unknown as (Omit<StudyCard, 'css' | 'review'> & { note_types: { css: string } | null; card_reviews: { suspended: boolean }[] })[];
+  const cards = rows.filter((r) => !r.card_reviews?.[0]?.suspended).map(({ note_types, card_reviews: _, ...r }) => ({ ...r, css: note_types?.css ?? null, review: null }));
+  if (shuffle) {
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+  }
+  return cards;
 }
 
 export async function addMistake(m: { question: string; answer: string; explanation?: string; subject?: string }) {
@@ -401,21 +473,27 @@ export async function addMistake(m: { question: string; answer: string; explanat
 
 // ── Study ───────────────────────────────────────────────────────────────────
 
-export async function studyQueue(
-  /** null = everything due in the library. */
-  deckId: string | null,
-  limits: { newLimit: number; reviewLimit: number },
-  mode: 'due' | 'all' = 'due',
-): Promise<StudyCard[]> {
+/** Today's cards for a deck (and its sub-decks), within its limits. */
+export async function studyQueue(deckId: string, limits: { newLimit: number; reviewLimit: number }): Promise<StudyCard[]> {
   const { data, error } = await supabase.rpc('fc_study_queue', {
     p_deck: deckId,
     p_tz: timeZone(),
     p_new_limit: limits.newLimit,
     p_review_limit: limits.reviewLimit,
-    p_mode: mode,
+    p_mode: 'due',
   });
   fail(error);
   return (data as StudyCard[]) ?? [];
+}
+
+/** Today's cards for several top-level decks, each within its own limits. */
+export async function studyQueues(nodes: DeckNode[]): Promise<StudyCard[]> {
+  const lists = await Promise.all(
+    nodes
+      .filter((n) => n.due.new + n.due.learn + n.due.review > 0)
+      .map((n) => studyQueue(n.deck.id, { newLimit: n.due.new, reviewLimit: n.due.review })),
+  );
+  return lists.flat();
 }
 
 export function toSchedState(card: StudyCard): SchedState | null {
@@ -429,7 +507,7 @@ export function toSchedState(card: StudyCard): SchedState | null {
     dueAt: r.due_at,
     lapses: r.lapses,
     reps: r.reps,
-    repetitions: 0,
+    repetitions: r.reps - r.lapses > 0 ? r.reps - r.lapses : 0,
   };
 }
 
@@ -472,27 +550,46 @@ export async function setSuspended(cardId: string, suspended: boolean) {
   fail(error);
 }
 
-/** Bury until tomorrow's study day (Anki "Bury"). */
-export async function buryCard(cardId: string, until: Date) {
+/** Forget a deck's progress (cards become new again). */
+export async function resetDeckProgress(deckIds: string[]) {
   const me = await uid();
-  const { error } = await supabase
-    .from('card_reviews')
-    .update({ buried_until: until.toISOString() })
-    .eq('user_id', me)
-    .eq('card_id', cardId);
-  fail(error);
+  // PostgREST returns at most 1000 rows a page. Deleting shrinks the set, so
+  // always read the first page until nothing is left.
+  for (;;) {
+    const { data, error } = await supabase.from('card_reviews').select('card_id, cards!inner(deck_id)').eq('user_id', me).in('cards.deck_id', deckIds).limit(200);
+    fail(error);
+    if (!data?.length) return;
+    const { error: e2 } = await supabase
+      .from('card_reviews')
+      .delete()
+      .eq('user_id', me)
+      .in('card_id', data.map((r) => r.card_id as string));
+    fail(e2);
+  }
 }
 
-/** Forget a deck's progress (cards become new again). */
-export async function resetDeckProgress(deckId: string) {
-  const me = await uid();
-  const { data: cards, error: e1 } = await supabase.from('cards').select('id').eq('deck_id', deckId);
-  fail(e1);
-  const ids = (cards ?? []).map((c) => c.id as string);
-  for (let i = 0; i < ids.length; i += 300) {
-    const { error } = await supabase.from('card_reviews').delete().eq('user_id', me).in('card_id', ids.slice(i, i + 300));
+/** Every card of a deck (own cards and sub-decks) as Anki-ready text. */
+export async function exportDeck(deckIds: string[], names: Map<string, string>): Promise<{ text: string; count: number }> {
+  const cell = (s: string | null) => `"${(s ?? '').replace(/"/g, '""')}"`;
+  const lines = ['#separator:tab', '#html:true', '#deck column:4', '#tags column:5'];
+  let count = 0;
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from('cards')
+      .select('deck_id, front, back, front_html, back_html, clinical_pearl, tags')
+      .in('deck_id', deckIds)
+      .order('position')
+      .order('id')
+      .range(from, from + 999);
     fail(error);
+    for (const c of data ?? []) {
+      const back = c.back_html ? (c.back_html as string).split(/<hr[^>]*id=["']?answer["']?[^>]*>/i).pop()! : escapeHtml(c.back as string);
+      lines.push([cell((c.front_html as string) ?? escapeHtml(c.front as string)), cell(back), cell(c.clinical_pearl as string), cell(names.get(c.deck_id as string) ?? ''), cell(((c.tags as string[]) ?? []).join(' '))].join('\t'));
+      count++;
+    }
+    if ((data?.length ?? 0) < 1000) break;
   }
+  return { text: lines.join('\n'), count };
 }
 
 export async function stats(): Promise<Stats> {

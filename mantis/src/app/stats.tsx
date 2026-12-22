@@ -20,6 +20,7 @@ const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const pct = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : '–');
 const short = (iso: string) => new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 function duration(ms: number) {
+  if (ms < 60000) return `${Math.round(ms / 1000)}s`;
   const m = Math.round(ms / 60000);
   if (m < 60) return `${m} min`;
   return `${Math.floor(m / 60)}h ${m % 60}m`;
@@ -36,6 +37,12 @@ export default function StatsScreen() {
   const params = useLocalSearchParams<{ deck?: string }>();
   const { tree } = useFlashcards();
   const [deck, setDeck] = useState(params.deck ?? '');
+  // "By deck" rows link to this same screen with another deck.
+  const [lastParam, setLastParam] = useState(params.deck);
+  if (params.deck !== lastParam) {
+    setLastParam(params.deck);
+    setDeck(params.deck ?? '');
+  }
   const [period, setPeriod] = useState<Period>('30');
   const [data, setData] = useState<Analytics | null>(null);
   const [loadedFor, setLoadedFor] = useState('');
@@ -76,7 +83,7 @@ export default function StatsScreen() {
 
   return (
     <Page focus>
-      <TopBar onBack={() => router.back()} title="Statistics" subtitle={PERIOD_LABEL[period]} />
+      <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/flashcards'))} title="Statistics" subtitle={PERIOD_LABEL[period]} />
       <Picker label="Deck" value={deck} options={deckOptions} onChange={setDeck} />
       <SegmentedControl
         value={period}
@@ -183,7 +190,7 @@ function Body({
       </View>
       <View style={{ flexDirection: 'row', gap: 10 }}>
         <StatTile label="New cards learned" value={sum.introduced.toLocaleString()} />
-        <StatTile label="Again rate" value={pct(sum.again, sum.reviews)} unit={`${sum.again} lapses`} />
+        <StatTile label="Again rate" value={pct(sum.again, sum.reviews)} unit={`${sum.again} times`} />
       </View>
 
       <H2>Study calendar</H2>

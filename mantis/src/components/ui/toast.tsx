@@ -1,63 +1,78 @@
-import { createContext, useCallback, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Animated, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/lib/theme';
 import { T } from './Text';
 
 type Kind = 'success' | 'error' | 'info';
-const ToastContext = createContext<(msg: string, kind?: Kind) => void>(() => {});
+type Show = (msg: string, kind?: Kind) => void;
+interface Current {
+  toast: { msg: string; kind: Kind } | null;
+  opacity: Animated.Value | null;
+}
+const ShowContext = createContext<Show>(() => {});
+const CurrentContext = createContext<Current>({ toast: null, opacity: null });
 
 /** Top-centre toast, like the web app's sonner toasts. */
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const { c } = useTheme();
-  const insets = useSafeAreaInsets();
-  const [toast, setToast] = useState<{ msg: string; kind: Kind } | null>(null);
+  const [toast, setToast] = useState<Current['toast']>(null);
   const [opacity] = useState(() => new Animated.Value(0));
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const show = useCallback(
-    (msg: string, kind: Kind = 'success') => {
+  const show = useCallback<Show>(
+    (msg, kind = 'success') => {
       setToast({ msg, kind });
       if (timer.current) clearTimeout(timer.current);
-      Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: true }).start();
+      Animated.timing(opacity, { toValue: 1, duration: 160, useNativeDriver: false }).start();
       timer.current = setTimeout(() => {
-        Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: true }).start(() => setToast(null));
-      }, 2600);
+        Animated.timing(opacity, { toValue: 0, duration: 200, useNativeDriver: false }).start(({ finished }) => finished && setToast(null));
+      }, kind === 'error' ? 4000 : 2600);
     },
     [opacity],
   );
+  const current = useMemo(() => ({ toast, opacity }), [toast, opacity]);
 
   return (
-    <ToastContext.Provider value={show}>
-      {children}
-      {toast && (
-        <Animated.View pointerEvents="none" style={{ position: 'absolute', top: insets.top + 10, left: 16, right: 16, alignItems: 'center', opacity }}>
-          <View
-            style={{
-              maxWidth: 420,
-              borderRadius: 16,
-              paddingHorizontal: 16,
-              paddingVertical: 12,
-              backgroundColor: c.surface,
-              borderWidth: 1,
-              borderColor: toast.kind === 'error' ? c.incorrectLine : c.line2,
-              shadowColor: '#000',
-              shadowOpacity: 0.12,
-              shadowRadius: 18,
-              shadowOffset: { width: 0, height: 6 },
-              elevation: 6,
-            }}
-          >
-            <T size={14} tone={toast.kind === 'error' ? 'onIncorrect' : 'fg'}>
-              {toast.msg}
-            </T>
-          </View>
-        </Animated.View>
-      )}
-    </ToastContext.Provider>
+    <ShowContext.Provider value={show}>
+      <CurrentContext.Provider value={current}>
+        {children}
+        <ToastHost />
+      </CurrentContext.Provider>
+    </ShowContext.Provider>
+  );
+}
+
+/** Draws the current toast. Sheets render their own, since a Modal covers the page's. */
+export function ToastHost() {
+  const { c } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { toast, opacity } = useContext(CurrentContext);
+  if (!toast || !opacity) return null;
+  return (
+    <Animated.View
+      accessibilityLiveRegion="polite"
+      style={{ position: 'absolute', top: insets.top + 10, left: 16, right: 16, alignItems: 'center', opacity, pointerEvents: 'none', zIndex: 100 }}
+    >
+      <View
+        style={{
+          maxWidth: 420,
+          borderRadius: 16,
+          paddingHorizontal: 16,
+          paddingVertical: 12,
+          backgroundColor: c.surface,
+          borderWidth: 1,
+          borderColor: toast.kind === 'error' ? c.incorrectLine : c.line2,
+          boxShadow: '0 6px 24px rgba(0,0,0,0.14)',
+        }}
+      >
+        <T size={14} tone={toast.kind === 'error' ? 'onIncorrect' : 'fg'}>
+          {toast.msg}
+        </T>
+      </View>
+    </Animated.View>
   );
 }
 
 export function useToast() {
-  return useContext(ToastContext);
+  return useContext(ShowContext);
 }

@@ -133,7 +133,7 @@ export function CardEditorSheet({
     setSaving(true);
     try {
       if (editing) {
-        await updateCard(editing.id, { front, back, clinicalPearl: pearl, mnemonic, explanation: editing.explanation ?? undefined });
+        await updateCard(editing, { front, back, clinicalPearl: pearl, mnemonic, explanation: editing.explanation ?? undefined });
         toast('Card saved');
       } else {
         const deck = rows.find((d) => d.id === target);

@@ -65,7 +65,7 @@ export async function importApkg(
         parent_id: parent ?? null,
         title: parts.length === 1 && opts.rootTitle?.trim() ? opts.rootTitle.trim() : parts[parts.length - 1],
         subject: opts.subject,
-        is_public: opts.share && parts.length === 1,
+        is_public: opts.share,
         position: n,
       })
       .select('id')

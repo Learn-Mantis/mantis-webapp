@@ -12,4 +12,10 @@ config.resolver.resolveRequest = (context, moduleName, platform) => {
   return upstream ? upstream(context, moduleName, platform) : context.resolveRequest(context, moduleName, platform);
 };
 
+// Native build output is huge and holds no app code: keep Metro from crawling it.
+const root = __dirname.replace(/[\\/.*+?^${}()|[\]]/g, '\\$&');
+const native = new RegExp(`^${root}[\\\\/](android|ios|dist)[\\\\/].*`);
+const blocked = config.resolver.blockList;
+config.resolver.blockList = [...(Array.isArray(blocked) ? blocked : blocked ? [blocked] : []), native];
+
 module.exports = config;

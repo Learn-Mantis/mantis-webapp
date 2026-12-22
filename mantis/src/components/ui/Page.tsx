@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { RefreshControl, ScrollView, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, RefreshControl, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image } from 'expo-image';
 import { ArrowLeft, X } from 'lucide-react-native';
@@ -14,32 +14,44 @@ export function Page({
   refreshing,
   onRefresh,
   focus,
+  narrow,
+  footer,
 }: {
   children: ReactNode;
   refreshing?: boolean;
   onRefresh?: () => void;
   /** Focus mode: no tab bar below. */
   focus?: boolean;
+  /** 440px column (auth, landing). */
+  narrow?: boolean;
+  /** Pinned under the scrolling content. */
+  footer?: ReactNode;
 }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const maxWidth = narrow ? 440 : 720;
   return (
+    <KeyboardAvoidingView behavior={Platform.OS === 'web' ? undefined : 'padding'} style={{ flex: 1, backgroundColor: c.app }}>
     <ScrollView
-      style={{ flex: 1, backgroundColor: c.app }}
+      style={{ flex: 1 }}
       keyboardShouldPersistTaps="handled"
       refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={c.fg3} /> : undefined}
       contentContainerStyle={{
         width: '100%',
-        maxWidth: 720,
+        maxWidth,
         alignSelf: 'center',
         paddingHorizontal: 20,
         paddingTop: insets.top + 16,
-        paddingBottom: focus ? 40 : 24,
+        paddingBottom: (focus && !footer ? insets.bottom : 0) + (focus ? 32 : 24),
         gap: 16,
       }}
     >
       {children}
     </ScrollView>
+    {footer && (
+      <View style={{ width: '100%', maxWidth, alignSelf: 'center', gap: 8, paddingHorizontal: 20, paddingTop: 12, paddingBottom: Math.max(insets.bottom, 20) }}>{footer}</View>
+    )}
+    </KeyboardAvoidingView>
   );
 }
 

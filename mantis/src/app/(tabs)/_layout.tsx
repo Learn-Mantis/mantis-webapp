@@ -1,6 +1,7 @@
 import { Tabs } from 'expo-router';
 import { BookOpen, House, Layers, Swords, User, type LucideIcon } from 'lucide-react-native';
 import { Pressable, View } from 'react-native';
+import { useChrome } from '@/components/layout/chrome';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { T } from '@/components/ui/Text';
 import { useTheme } from '@/lib/theme';
@@ -17,6 +18,8 @@ const ITEMS: Record<string, { label: string; icon: LucideIcon }> = {
 function TabBar({ state, navigateToTab }: { state: { index: number; routes: { key: string; name: string }[] }; navigateToTab: (routeKey: string) => void }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
+  const { tabBar } = useChrome();
+  if (!tabBar) return null;
   return (
     <View style={{ borderTopWidth: 1, borderColor: c.line, backgroundColor: c.surface, paddingBottom: insets.bottom }}>
       <View style={{ height: 64, flexDirection: 'row', width: '100%', maxWidth: 560, alignSelf: 'center' }}>

@@ -1,4 +1,5 @@
 import { router, useFocusEffect } from 'expo-router';
+import { ensurePlayer } from '@/features/auth/guest';
 import {
   AtSign,
   BarChart3,
@@ -15,6 +16,7 @@ import {
   Settings2,
   ShieldCheck,
   Sun,
+  Target,
   Trophy,
   User as UserIcon,
 } from 'lucide-react-native';
@@ -29,8 +31,9 @@ import { Avatar, Card, EmptyState, H2, ListRow, StatTile } from '@/components/ui
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
 import { useSession } from '@/features/auth/session';
-import { battleApi, type BattleProfile } from '@/features/battle/api';
-import { stats as fetchStats, type Stats } from '@/features/flashcards/api';
+import { battleApi, type BattleProfile, type MyStats } from '@/features/battle/api';
+import { useFlashcards } from '@/features/flashcards/store';
+import { confirm } from '@/lib/confirm';
 import { INDIAN_STATES } from '@/lib/config/geo';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
@@ -39,7 +42,7 @@ const BATCHES = ['1st year', '2nd year', '3rd year', 'Final year', 'Internship',
 const EXAMS = ['NEET-PG', 'INI-CET', 'Both'];
 const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 
-type Field = 'full_name' | 'phone' | 'college' | 'state' | 'batch' | 'exam' | 'exam_year' | 'username' | 'password';
+type Field = 'full_name' | 'phone' | 'college' | 'state' | 'batch' | 'exam' | 'exam_year' | 'daily_goal' | 'username' | 'password';
 interface Meta {
   full_name?: string;
   phone?: string;
@@ -48,6 +51,7 @@ interface Meta {
   batch?: string;
   exam?: string;
   exam_year?: string;
+  daily_goal?: number;
 }
 const TITLES: Record<Field, string> = {
   full_name: 'Name',
@@ -57,6 +61,7 @@ const TITLES: Record<Field, string> = {
   batch: 'Year',
   exam: 'Preparing for',
   exam_year: 'Exam year',
+  daily_goal: 'Daily question goal',
   username: 'Username',
   password: 'Change password',
 };
@@ -81,8 +86,11 @@ export default function AccountScreen() {
   const toast = useToast();
   const { user, isGuest, signOut } = useSession();
   const [profile, setProfile] = useState<BattleProfile | null>(null);
-  const [s, setS] = useState<Stats | null>(null);
-  const [meta, setMeta] = useState<Meta>({});
+  const { stats: s, plan } = useFlashcards();
+  const [quiz, setQuiz] = useState<MyStats | null>(null);
+  // Follows the account: updateUser() refreshes it everywhere at once.
+  const meta = (user?.user_metadata ?? {}) as Meta;
+  const signedIn = Boolean(user || isGuest);
   const [editing, setEditing] = useState<Field | null>(null);
   const [draft, setDraft] = useState('');
   const [draft2, setDraft2] = useState('');
@@ -91,10 +99,10 @@ export default function AccountScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      setMeta((user?.user_metadata ?? {}) as Meta);
-      battleApi.ensureProfile().then(setProfile).catch(() => {});
-      fetchStats().then(setS).catch(() => {});
-    }, [user]),
+      if (!signedIn) return;
+      ensurePlayer().then(setProfile).catch(() => {});
+      battleApi.myStats().then(setQuiz).catch(() => {});
+    }, [signedIn]),
   );
 
   const icon = (I: typeof UserIcon) => <I size={18} strokeWidth={1.75} color={c.fg2} />;
@@ -102,7 +110,7 @@ export default function AccountScreen() {
   function open(field: Field) {
     setError(null);
     setDraft2('');
-    setDraft(field === 'username' ? (profile?.username ?? '') : field === 'password' ? '' : String(meta[field as keyof Meta] ?? ''));
+    setDraft(field === 'username' ? (profile?.username ?? '') : field === 'password' ? '' : String(meta[field as keyof Meta] ?? (field === 'daily_goal' ? 50 : '')));
     setEditing(field);
   }
 
@@ -128,15 +136,14 @@ export default function AccountScreen() {
           setProfile((p) => (p ? { ...p, username: name } : p));
         }
       } else {
-        const v = value.trim();
-        if (editing === 'phone' && v.replace(/\D/g, '').length < 10) throw new Error('Enter a valid phone number');
-        if (editing === 'full_name' && v.length < 2) throw new Error('Enter your name');
+        const v = editing === 'daily_goal' ? Number(value) : value.trim();
+        if (editing === 'phone' && String(v).replace(/\D/g, '').length < 10) throw new Error('Enter a valid phone number');
+        if (editing === 'full_name' && String(v).length < 2) throw new Error('Enter your name');
         const { error: e } = await supabase.auth.updateUser({ data: { [editing]: v, ...(editing === 'full_name' ? { name: v } : {}) } });
         if (e) throw e;
         if (editing === 'full_name' || editing === 'college' || editing === 'state') {
           await supabase.from('profiles').update({ [editing]: v }).eq('id', user.id);
         }
-        setMeta((m) => ({ ...m, [editing]: v }));
       }
       setEditing(null);
     } catch (e) {
@@ -148,8 +155,16 @@ export default function AccountScreen() {
 
   const studyRows = (
     <Card flush>
-      <ListRow icon={icon(BarChart3)} title="Flashcard stats" subtitle="Streak, XP, retention, forecast" chevron divider onPress={() => router.push('/stats')} />
-      <ListRow icon={icon(Settings2)} title="Study options & reminders" chevron divider onPress={() => router.push('/flashcard-settings')} />
+      <ListRow
+        icon={icon(Target)}
+        title="Flashcard goals & reminders"
+        subtitle={`${plan.target} ${plan.unit} a day · ${plan.days.filter(Boolean).length} days a week`}
+        chevron
+        divider
+        onPress={() => router.push('/goals')}
+      />
+      <ListRow icon={icon(BarChart3)} title="Statistics" subtitle="Streak, XP, retention, forecast" chevron divider onPress={() => router.push('/stats')} />
+      <ListRow icon={icon(Settings2)} title="Study options" subtitle="Daily limits, steps, intervals" chevron divider onPress={() => router.push('/flashcard-settings')} />
       <ListRow icon={icon(Trophy)} title="Leaderboard" chevron onPress={() => router.push('/leaderboard')} />
     </Card>
   );
@@ -181,9 +196,11 @@ export default function AccountScreen() {
     );
   }
 
-  const choiceField = editing === 'batch' || editing === 'exam' || editing === 'state' || editing === 'exam_year';
+  const streak = Math.max(s?.streak ?? 0, quiz?.day_streak ?? 0);
+  const fmt = (n?: number) => (n == null ? '–' : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : n);
+  const choiceField = editing === 'batch' || editing === 'exam' || editing === 'state' || editing === 'exam_year' || editing === 'daily_goal';
   const choices =
-    editing === 'batch' ? BATCHES : editing === 'exam' ? EXAMS : editing === 'state' ? [...INDIAN_STATES] : editing === 'exam_year' ? ['2026', '2027', '2028'] : [];
+    editing === 'batch' ? BATCHES : editing === 'exam' ? EXAMS : editing === 'state' ? [...INDIAN_STATES] : editing === 'exam_year' ? [0, 1, 2, 3].map((n) => String(new Date().getFullYear() + n)) : editing === 'daily_goal' ? ['25', '50', '100'] : [];
 
   return (
     <Page>
@@ -199,9 +216,12 @@ export default function AccountScreen() {
       </View>
 
       <View style={{ flexDirection: 'row', gap: 10 }}>
-        <StatTile icon={<Flame size={16} strokeWidth={1.75} color={c.fg3} />} label="Streak" value={s?.streak ?? '–'} unit={s?.streak === 1 ? 'day' : 'days'} />
-        <StatTile label="Reviews" value={s ? (s.total_reviews >= 1000 ? `${(s.total_reviews / 1000).toFixed(1)}k` : s.total_reviews) : '–'} />
-        <StatTile label="Retention" value={s?.retention ?? '–'} unit={s?.retention != null ? '%' : undefined} />
+        <StatTile icon={<Flame size={16} strokeWidth={1.75} color={c.fg3} />} label="Streak" value={s ? streak : '–'} unit={streak === 1 ? 'day' : 'days'} />
+        <StatTile label="Reviews" value={fmt(s?.total_reviews)} />
+      </View>
+      <View style={{ flexDirection: 'row', gap: 10 }}>
+        <StatTile label="Questions" value={fmt(quiz?.answered_total)} />
+        <StatTile label="Accuracy" value={quiz?.answered_total ? Math.round((quiz.correct_total / quiz.answered_total) * 100) : '–'} unit={quiz?.answered_total ? '%' : undefined} />
       </View>
 
       <H2>Appearance</H2>
@@ -210,6 +230,7 @@ export default function AccountScreen() {
       <H2>Study</H2>
       {studyRows}
       <Card flush>
+        <ListRow icon={icon(Target)} title="Daily question goal" trailing={<T size={14} tone="fg3">{`${meta.daily_goal ?? 50} Qs`}</T>} chevron divider onPress={() => open('daily_goal')} />
         <ListRow icon={icon(BookOpen)} title="Preparing for" trailing={<T size={14} tone="fg3">{meta.exam ?? 'Add'}</T>} chevron divider onPress={() => open('exam')} />
         <ListRow icon={icon(CalendarDays)} title="Exam year" trailing={<T size={14} tone="fg3">{meta.exam_year ?? 'Add'}</T>} chevron onPress={() => open('exam_year')} />
       </Card>
@@ -234,7 +255,11 @@ export default function AccountScreen() {
         <ListRow icon={icon(ShieldCheck)} title="Privacy" subtitle="Others only see your username" />
       </Card>
 
-      <Button variant="ghost" fullWidth onPress={() => signOut()}>
+      <Button variant="ghost" fullWidth onPress={async () => {
+          if (!(await confirm('Log out?', 'Your progress is saved to your account.', 'Log out'))) return;
+          await signOut();
+          router.navigate('/');
+        }}>
         Log out
       </Button>
 
@@ -258,7 +283,7 @@ export default function AccountScreen() {
         ) : choiceField ? (
           <View style={{ gap: 8 }}>
             {choices.map((ch) => (
-              <ChoiceCard key={ch} title={ch} selected={draft === ch} onPress={() => save(ch)} />
+              <ChoiceCard key={ch} title={editing === 'daily_goal' ? `${ch} questions` : ch} disabled={saving} selected={draft === ch} onPress={() => save(ch)} />
             ))}
             {error && (
               <T size={13} tone="onIncorrect">

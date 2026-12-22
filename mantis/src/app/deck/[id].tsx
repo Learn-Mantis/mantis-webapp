@@ -1,78 +1,102 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { Layers, Search } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Platform, View } from 'react-native';
-import { DueCounts } from '@/components/flashcards/DueCounts';
+import { ChevronDown, ChevronRight, Layers, Search } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, View } from 'react-native';
+import { CardView } from '@/components/flashcards/CardView';
+import { DeckList } from '@/components/flashcards/DeckList';
 import { CardEditorSheet, CreateDeckSheet, MoveDeckSheet, RenameDeckSheet } from '@/components/flashcards/sheets';
-import { Button, Toggle } from '@/components/ui/controls';
+import { Button, SegmentedControl, Toggle } from '@/components/ui/controls';
 import { TextField } from '@/components/ui/Field';
 import { Page, TopBar } from '@/components/ui/Page';
 import { Sheet } from '@/components/ui/Sheet';
-import { Card, EmptyState, H2, ListRow } from '@/components/ui/surfaces';
+import { Card, EmptyState, H2, ListRow, Skeleton } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
-import {
-  deleteCard,
-  deleteDeck,
-  flattenTree,
-  listCards,
-  removeDeck,
-  resetDeckProgress,
-  setDeckPublic,
-  setSuspended,
-  type CardRow,
-  type DeckRow,
-} from '@/features/flashcards/api';
+import { deleteCard, deleteDeck, exportDeck, flattenTree, listCards, noteCss, removeDeck, resetDeckProgress, setDeckPublic, setSuspended, type CardRow, type DeckRow } from '@/features/flashcards/api';
+import { saveTextFile } from '@/features/flashcards/export';
 import { useFlashcards } from '@/features/flashcards/store';
 import { subjectName } from '@/lib/config/subjects';
+import { confirm } from '@/lib/confirm';
 import { useTheme } from '@/lib/theme';
 
-function confirm(title: string, body: string, yes: string): Promise<boolean> {
-  if (Platform.OS === 'web') return Promise.resolve(window.confirm(`${title}\n\n${body}`));
-  return new Promise((resolve) =>
-    Alert.alert(title, body, [
-      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
-      { text: yes, style: 'destructive', onPress: () => resolve(true) },
-    ]),
-  );
+const PAGE = 50;
+
+/** "New", "Learning", "12d", "Suspended": where this card is for you. */
+function cardState(card: CardRow): string {
+  const r = card.card_reviews?.[0];
+  if (r?.suspended) return 'Suspended';
+  if (!r || r.state === 'new') return 'New';
+  if (r.state !== 'review') return 'Learning';
+  return `${r.interval_days}d`;
 }
 
-function stripHtml(s: string) {
-  return s.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
+function SectionToggle({ title, open, onPress, action }: { title: string; open: boolean; onPress: () => void; action?: React.ReactNode }) {
+  const { c } = useTheme();
+  const Icon = open ? ChevronDown : ChevronRight;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', minHeight: 36, marginTop: 4 }}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onPress} hitSlop={8} style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+        <Icon size={18} strokeWidth={2} color={c.fg3} />
+        <T size={15} weight={600}>
+          {title}
+        </T>
+      </Pressable>
+      {action}
+    </View>
+  );
 }
 
 export default function DeckScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { c } = useTheme();
   const toast = useToast();
-  const { tree, reload } = useFlashcards();
+  const { tree, reload, ready } = useFlashcards();
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === id), [tree, id]);
   const deck = node?.deck;
+  const scope = useMemo(() => (node ? flattenTree([node]) : []), [node]);
+  const scopeKey = scope.map((n) => n.deck.id).join(',');
 
   const [search, setSearch] = useState('');
   const [cards, setCards] = useState<CardRow[] | null>(null);
   const [page, setPage] = useState(0);
-  const [more, setMore] = useState(true);
+  const [more, setMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [showDecks, setShowDecks] = useState(true);
+  const [showCards, setShowCards] = useState(true);
   const [open, setOpen] = useState<CardRow | null>(null);
+  const [openCss, setOpenCss] = useState<string | null>(null);
+  const [side, setSide] = useState<'front' | 'back'>('back');
   const [editing, setEditing] = useState<CardRow | null>(null);
   const [adding, setAdding] = useState(false);
   const [renaming, setRenaming] = useState<DeckRow | null>(null);
   const [moving, setMoving] = useState<DeckRow | null>(null);
   const [subDeck, setSubDeck] = useState(false);
+  const [busy, setBusy] = useState<'export' | null>(null);
+  const request = useRef(0);
+
+  const back = () => (router.canGoBack() ? router.back() : router.replace('/flashcards'));
 
   const load = useCallback(
     async (p: number, q: string) => {
-      if (!id) return;
-      const list = await listCards(id, q, p, 50);
-      setCards((cur) => (p === 0 ? list : [...(cur ?? []), ...list]));
-      setMore(list.length === 50);
-      setPage(p);
+      if (!scopeKey) return;
+      const mine = ++request.current;
+      try {
+        const list = await listCards(scopeKey.split(','), q, p, PAGE);
+        if (mine !== request.current) return; // a newer search has started
+        setCards((cur) => (p === 0 ? list : [...(cur ?? []), ...list]));
+        setMore(list.length === PAGE);
+        setPage(p);
+      } catch {
+        if (mine === request.current) {
+          setCards((cur) => cur ?? []);
+          toast('Could not load the cards', 'error');
+        }
+      }
     },
-    [id],
+    [scopeKey, toast],
   );
-
   useEffect(() => {
-    const t = setTimeout(() => load(0, search).catch(() => setCards([])), 250);
+    const t = setTimeout(() => load(0, search), search ? 250 : 0);
     return () => clearTimeout(t);
   }, [search, load]);
 
@@ -85,50 +109,81 @@ export default function DeckScreen() {
   if (!deck || !node) {
     return (
       <Page focus>
-        <TopBar onBack={() => router.back()} title="Deck" />
-        <Card>
-          <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title="Deck not found" body="It may have been removed from your library." />
-        </Card>
+        <TopBar onBack={back} title="Deck" />
+        {ready ? (
+          <Card>
+            <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title="Deck not found" body="It may have been removed from your library." />
+          </Card>
+        ) : (
+          <Skeleton height={200} radius={16} />
+        )}
       </Page>
     );
   }
 
   const dueTotal = node.due.new + node.due.learn + node.due.review;
+  const folder = node.children.length > 0;
+  const openDeckMine = open ? scope.find((n) => n.deck.id === open.deck_id)?.deck.is_mine : false;
+  const openSuspended = Boolean(open?.card_reviews?.[0]?.suspended);
 
-  async function onDelete() {
-    if (!deck) return;
-    if (!(await confirm(`Delete “${deck.title}”?`, 'This deletes the deck and its cards for good.', 'Delete'))) return;
+  /** Runs an action, reporting failure instead of silently doing nothing. */
+  async function attempt(fn: () => Promise<unknown>, failed: string): Promise<boolean> {
     try {
-      await deleteDeck(deck.id);
-      await reload();
-      router.back();
+      await fn();
+      return true;
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'Could not delete', 'error');
+      toast(e instanceof Error && e.message ? e.message : failed, 'error');
+      return false;
     }
   }
 
+  async function onDelete() {
+    if (!deck) return;
+    const inside = scope.length > 1 ? ` and the ${scope.length - 1} ${scope.length === 2 ? 'deck' : 'decks'} inside it` : '';
+    if (!(await confirm(`Delete “${deck.title}”?`, `This deletes the deck${inside}, with all cards, for good.`, 'Delete'))) return;
+    if (await attempt(() => deleteDeck(deck.id), 'Could not delete')) {
+      back();
+      reload();
+    }
+  }
   async function onRemove() {
     if (!deck) return;
     if (!(await confirm(`Remove “${deck.title}”?`, 'It leaves your library. Your progress is kept if you add it again.', 'Remove'))) return;
-    await removeDeck(deck.id);
-    await reload();
-    router.back();
+    if (await attempt(() => removeDeck(deck.id), 'Could not remove')) {
+      back();
+      reload();
+    }
   }
-
   async function onReset() {
-    if (!deck) return;
-    if (!(await confirm('Reset progress?', 'Every card in this deck becomes new again. Your review history stays in your stats.', 'Reset'))) return;
-    await resetDeckProgress(deck.id);
-    await reload();
-    toast('Progress reset');
+    if (!(await confirm('Reset progress?', `Every card here${folder ? ', in all sub-decks,' : ''} becomes new again. Your review history stays in your stats.`, 'Reset'))) return;
+    if (await attempt(() => resetDeckProgress(scope.map((n) => n.deck.id)), 'Could not reset')) {
+      await Promise.all([reload(), load(0, search)]);
+      toast('Progress reset');
+    }
+  }
+  async function onExport() {
+    if (!deck || busy) return;
+    setBusy('export');
+    await attempt(async () => {
+      const { text, count } = await exportDeck(scopeKey.split(','), new Map(scope.map((n) => [n.deck.id, n.deck.title])));
+      if (!count) throw new Error('This deck has no cards to export');
+      await saveTextFile(`${deck.title.replace(/[\\/:*?"<>|]+/g, '-').slice(0, 80)}.txt`, text);
+    }, 'Could not export');
+    setBusy(null);
+  }
+  function openCard(card: CardRow) {
+    setOpen(card);
+    setSide('back');
+    setOpenCss(null);
+    if (card.front_html) noteCss(card.id).then(setOpenCss).catch(() => {});
   }
 
   return (
     <Page focus>
-      <TopBar onBack={() => router.back()} title={deck.title} subtitle={deck.subject ? subjectName(deck.subject) : undefined} />
+      <TopBar onBack={back} title={deck.title} subtitle={deck.subject ? subjectName(deck.subject) : folder ? 'Folder' : undefined} />
 
       <Card style={{ gap: 16, padding: 20 }}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-around' }}>
+        <View style={{ flexDirection: 'row' }}>
           {(
             [
               ['New', node.due.new, c.onInfo],
@@ -136,7 +191,7 @@ export default function DeckScreen() {
               ['To review', node.due.review, c.onCorrect],
             ] as const
           ).map(([label, n, col]) => (
-            <View key={label} style={{ alignItems: 'center', gap: 2 }}>
+            <View key={label} style={{ flex: 1, alignItems: 'center', gap: 2 }}>
               <T size={28} lh={32} mono color={n ? col : c.fg4}>
                 {n}
               </T>
@@ -149,9 +204,11 @@ export default function DeckScreen() {
         <Button size="lg" fullWidth disabled={dueTotal === 0} onPress={() => router.push(`/study/${deck.id}`)}>
           {dueTotal ? 'Study' : 'Nothing due today'}
         </Button>
-        <Button variant="ghost" fullWidth onPress={() => router.push(`/study/${deck.id}?mode=all`)}>
-          Review the whole deck
-        </Button>
+        {node.cards > 0 && (
+          <Button variant="ghost" fullWidth onPress={() => router.push(`/study/${deck.id}?mode=practice`)}>
+            {node.cards > 200 ? 'Practise 200 random cards' : 'Practise all cards'}
+          </Button>
+        )}
         {deck.description ? (
           <T size={14} tone="fg3">
             {deck.description}
@@ -159,69 +216,92 @@ export default function DeckScreen() {
         ) : null}
       </Card>
 
-      {node.children.length > 0 && (
+      {folder && (
         <>
-          <H2>Sub-decks</H2>
-          <Card flush>
-            {flattenTree(node.children).map((n, i, all) => (
-              <ListRow
-                key={n.deck.id}
-                indent={n.depth - node.depth - 1}
-                title={n.deck.title}
-                subtitle={`${n.cards} cards`}
-                trailing={<DueCounts due={n.due} />}
-                chevron
-                divider={i < all.length - 1}
-                onPress={() => router.push(`/deck/${n.deck.id}`)}
-              />
-            ))}
-          </Card>
+          <SectionToggle title={`Sub-decks · ${node.children.length}`} open={showDecks} onPress={() => setShowDecks((v) => !v)} />
+          {showDecks && <DeckList nodes={node.children} />}
         </>
       )}
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-        <T size={15} weight={600}>
-          {`Cards · ${node.cards}`}
-        </T>
-        {deck.is_mine && (
-          <Button size="sm" variant="secondary" onPress={() => setAdding(true)}>
-            Add card
-          </Button>
-        )}
-      </View>
-      <TextField label="Search this deck" placeholder="Question or answer text" value={search} onChangeText={setSearch} leading={<Search size={18} strokeWidth={1.75} color={c.fg3} />} />
-      {cards && cards.length === 0 ? (
-        <Card>
-          <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title={search ? 'No matching cards' : 'No cards in this deck'} body={node.children.length && !search ? 'Its cards are in the sub-decks above.' : undefined} />
-        </Card>
-      ) : (
-        <Card flush>
-          {(cards ?? []).map((card, i) => (
-            <ListRow
-              key={card.id}
-              title={stripHtml(card.front) || '(image card)'}
-              subtitle={stripHtml(card.back)}
-              chevron
-              divider={i < (cards?.length ?? 0) - 1}
-              onPress={() => setOpen(card)}
+      <SectionToggle
+        title={`Cards · ${node.cards.toLocaleString()}`}
+        open={showCards}
+        onPress={() => setShowCards((v) => !v)}
+        action={
+          deck.is_mine ? (
+            <Button size="sm" variant="secondary" onPress={() => setAdding(true)}>
+              Add card
+            </Button>
+          ) : undefined
+        }
+      />
+      {showCards && (
+        <>
+          {node.cards > 0 && (
+            <TextField
+              label={folder ? 'Search all cards in here' : 'Search this deck'}
+              placeholder="Question or answer text"
+              value={search}
+              onChangeText={setSearch}
+              autoCapitalize="none"
+              leading={<Search size={18} strokeWidth={1.75} color={c.fg3} />}
             />
-          ))}
-        </Card>
-      )}
-      {more && cards && cards.length > 0 && (
-        <Button variant="ghost" fullWidth onPress={() => load(page + 1, search)}>
-          Show more
-        </Button>
+          )}
+          {cards === null ? (
+            <Skeleton height={160} radius={16} />
+          ) : cards.length === 0 ? (
+            <Card>
+              <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title={search ? 'No matching cards' : 'No cards yet'} body={search ? 'Try another word.' : deck.is_mine ? 'Add a card, or move decks in here from their own page.' : undefined} />
+            </Card>
+          ) : (
+            <Card flush>
+              {cards.map((card, i) => {
+                const state = cardState(card);
+                return (
+                  <ListRow
+                    key={card.id}
+                    title={card.front.replace(/\s+/g, ' ')}
+                    titleLines={2}
+                    subtitle={card.back.replace(/\s+/g, ' ')}
+                    trailing={
+                      <T size={12} mono={/\d/.test(state)} tone={state === 'Suspended' ? 'onIncorrect' : 'fg3'}>
+                        {state}
+                      </T>
+                    }
+                    divider={i < cards.length - 1}
+                    onPress={() => openCard(card)}
+                  />
+                );
+              })}
+            </Card>
+          )}
+          {more && (
+            <Button
+              variant="ghost"
+              fullWidth
+              loading={loadingMore}
+              onPress={async () => {
+                setLoadingMore(true);
+                await load(page + 1, search);
+                setLoadingMore(false);
+              }}
+            >
+              Show more
+            </Button>
+          )}
+        </>
       )}
 
-      <H2>Deck</H2>
+      <H2>Options</H2>
       <Card flush>
-        <ListRow title="Statistics" subtitle="Retention, intervals, forecast for this deck" chevron divider onPress={() => router.push(`/stats?deck=${deck.id}`)} />
-        <ListRow title="Rename" subtitle={deck.is_mine ? deck.title : 'Shared deck: the new name is just for you'} chevron divider onPress={() => setRenaming(deck)} />
+        <ListRow title="Statistics" subtitle="Retention, intervals and forecast for this deck" chevron divider onPress={() => router.push(`/stats?deck=${deck.id}`)} />
         {(deck.is_mine || deck.is_saved) && (
-          <ListRow title="Move to folder" subtitle="Organise your library" chevron divider onPress={() => setMoving(deck)} />
+          <>
+            <ListRow title="Rename" subtitle={deck.is_mine ? undefined : 'Shared deck: the new name is just for you'} chevron divider onPress={() => setRenaming(deck)} />
+            <ListRow title="Move to folder" subtitle="Organise your library" chevron divider onPress={() => setMoving(deck)} />
+          </>
         )}
-        {deck.is_mine && <ListRow title="New sub-deck" subtitle="A deck inside this one" chevron divider onPress={() => setSubDeck(true)} />}
+        {deck.is_mine && deck.kind !== 'mistakes' && <ListRow title="New sub-deck" subtitle="A deck inside this one" chevron divider onPress={() => setSubDeck(true)} />}
         {deck.is_mine && !deck.parent_id && deck.kind !== 'mistakes' && (
           <ListRow
             title="Share with everyone"
@@ -231,24 +311,22 @@ export default function DeckScreen() {
               <Toggle
                 value={deck.is_public}
                 onChange={async (v) => {
-                  try {
-                    await setDeckPublic(deck.id, v);
+                  if (await attempt(() => setDeckPublic(scope.filter((n) => n.deck.is_mine).map((n) => n.deck.id), v), 'Could not update')) {
                     await reload();
                     toast(v ? 'Shared: friends can add it from Browse decks' : 'Now private');
-                  } catch (e) {
-                    toast(e instanceof Error ? e.message : 'Could not update', 'error');
                   }
                 }}
               />
             }
           />
         )}
-        <ListRow title="Reset progress" subtitle="Make every card new again" chevron divider onPress={onReset} />
+        <ListRow title="Export for Anki" subtitle={busy === 'export' ? 'Preparing…' : 'Text file with every card'} chevron divider onPress={onExport} />
+        <ListRow title="Reset progress" subtitle="Make every card new again" chevron divider={deck.is_mine || deck.is_saved} onPress={onReset} />
         {deck.is_mine ? (
-          <ListRow title="Delete deck" subtitle="Removes the deck and its cards" chevron onPress={onDelete} />
-        ) : (
-          <ListRow title="Remove from library" subtitle={deck.is_official ? 'Shared Mantis deck' : 'Shared deck'} chevron onPress={onRemove} />
-        )}
+          <ListRow title={folder ? 'Delete folder' : 'Delete deck'} subtitle={folder ? 'Removes everything inside it' : 'Removes the deck and its cards'} chevron onPress={onDelete} />
+        ) : deck.is_saved ? (
+          <ListRow title="Remove from library" subtitle="You can add it again later" chevron onPress={onRemove} />
+        ) : null}
       </Card>
 
       <Sheet
@@ -257,69 +335,70 @@ export default function DeckScreen() {
         title="Card"
         footer={
           open && (
-            <>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
               <Button
                 variant="secondary"
-                fullWidth
+                style={{ flexGrow: 1 }}
                 onPress={async () => {
-                  await setSuspended(open.id, false);
-                  toast('Card will be shown again');
-                  setOpen(null);
-                  reload();
+                  if (await attempt(() => setSuspended(open.id, !openSuspended), 'Could not update')) {
+                    toast(openSuspended ? 'Card is back in rotation' : 'Card suspended');
+                    setOpen(null);
+                    load(0, search);
+                    reload();
+                  }
                 }}
               >
-                Unsuspend
+                {openSuspended ? 'Unsuspend' : 'Suspend'}
               </Button>
-              <Button
-                variant="ghost"
-                fullWidth
-                onPress={async () => {
-                  await setSuspended(open.id, true);
-                  toast('Card suspended');
-                  setOpen(null);
-                  reload();
-                }}
-              >
-                Suspend
-              </Button>
-              {deck.is_mine && (
+              {openDeckMine && (
                 <>
-                  <Button variant="secondary" fullWidth onPress={() => (setEditing(open), setOpen(null))}>
+                  <Button
+                    variant="secondary"
+                    style={{ flexGrow: 1 }}
+                    onPress={() => {
+                      setEditing(open);
+                      setOpen(null);
+                    }}
+                  >
                     Edit
                   </Button>
                   <Button
                     variant="danger"
-                    fullWidth
+                    style={{ flexGrow: 1 }}
                     onPress={async () => {
                       if (!(await confirm('Delete card?', 'This removes it for good.', 'Delete'))) return;
-                      await deleteCard(open.id);
-                      setOpen(null);
-                      load(0, search);
-                      reload();
+                      if (await attempt(() => deleteCard(open.id), 'Could not delete')) {
+                        setOpen(null);
+                        load(0, search);
+                        reload();
+                      }
                     }}
                   >
-                    Delete card
+                    Delete
                   </Button>
                 </>
               )}
-            </>
+            </View>
           )
         }
       >
         {open && (
-          <View style={{ gap: 12 }}>
-            <T size={17} lh={26}>
-              {stripHtml(open.front)}
-            </T>
-            <View style={{ borderRadius: 16, borderWidth: 1, borderColor: c.correctLine, backgroundColor: c.correct, paddingHorizontal: 16, paddingVertical: 12 }}>
-              <T size={15}>{stripHtml(open.back)}</T>
+          <>
+            <SegmentedControl
+              value={side}
+              onChange={setSide}
+              options={[
+                { value: 'front', label: 'Question' },
+                { value: 'back', label: 'Answer' },
+              ]}
+            />
+            <View style={{ height: 320 }}>
+              <CardView card={{ ...open, css: openCss, tags: [], review: null }} side={side} />
             </View>
-            {open.clinical_pearl ? (
-              <T size={14} tone="fg3">
-                {open.clinical_pearl}
-              </T>
-            ) : null}
-          </View>
+            <T size={13} tone="fg3">
+              {`${cardState(open)}${open.card_reviews?.[0]?.lapses ? ` · forgotten ${open.card_reviews[0].lapses}×` : ''}`}
+            </T>
+          </>
         )}
       </Sheet>
       <RenameDeckSheet deck={renaming} onClose={() => setRenaming(null)} />

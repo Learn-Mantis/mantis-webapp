@@ -1,5 +1,6 @@
 import type { Colors } from '@/lib/theme';
 import type { StudyCard } from './api';
+import { escapeHtml } from './html';
 
 /**
  * Builds the HTML document a card is shown in. Anki decks carry their own HTML
@@ -7,33 +8,28 @@ import type { StudyCard } from './api';
  * made in the app are plain text and get the Mantis card styling.
  */
 
-export function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/\n/g, '<br>');
-}
-
 function plainFront(card: StudyCard) {
   return `<div class="m-q">${escapeHtml(card.front)}</div>`;
 }
 
-function plainBack(card: StudyCard) {
-  const extra = [
-    card.explanation && `<p class="m-x">${escapeHtml(card.explanation)}</p>`,
+/** Notes added in Mantis (pearl, mnemonic), shown under any answer. */
+function notes(card: StudyCard) {
+  return [
     card.clinical_pearl && `<p class="m-pearl">${escapeHtml(card.clinical_pearl)}</p>`,
     card.mnemonic && `<p class="m-mnem">${escapeHtml(card.mnemonic)}</p>`,
   ]
     .filter(Boolean)
     .join('');
+}
+
+function plainBack(card: StudyCard) {
+  const extra = (card.explanation ? `<p class="m-x">${escapeHtml(card.explanation)}</p>` : '') + notes(card);
   return `${plainFront(card)}<hr id="answer"><div class="m-a">${escapeHtml(card.back)}</div>${extra}`;
 }
 
 export function cardBody(card: StudyCard, side: 'front' | 'back'): string {
   if (side === 'front') return card.front_html ?? plainFront(card);
-  return card.back_html ?? plainBack(card);
+  return card.back_html ? card.back_html + notes(card) : plainBack(card);
 }
 
 export function cardDocument(card: StudyCard, side: 'front' | 'back', c: Colors, dark: boolean): string {

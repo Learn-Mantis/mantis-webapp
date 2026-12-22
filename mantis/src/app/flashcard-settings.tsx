@@ -1,25 +1,12 @@
 import { router } from 'expo-router';
-import { Bell } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
-import { View } from 'react-native';
-import { Button, Toggle } from '@/components/ui/controls';
+import { useState } from 'react';
+import { Button } from '@/components/ui/controls';
 import { Picker, TextField } from '@/components/ui/Field';
 import { Page, TopBar } from '@/components/ui/Page';
 import { Card, H2 } from '@/components/ui/surfaces';
-import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
-import { stats } from '@/features/flashcards/api';
-import {
-  cancelAllReminders,
-  ensureNotificationPermission,
-  getReminderPrefs,
-  remindersSupported,
-  scheduleDailyReminders,
-  setReminderPrefs,
-} from '@/features/flashcards/reminders';
 import { DEFAULT_CONFIG, type SchedConfig } from '@/features/flashcards/scheduler';
 import { useFlashcards } from '@/features/flashcards/store';
-import { useTheme } from '@/lib/theme';
 
 const steps = (s: string) =>
   s
@@ -28,25 +15,16 @@ const steps = (s: string) =>
     .filter((n) => Number.isFinite(n) && n > 0);
 
 export default function FlashcardSettings() {
-  const { c } = useTheme();
   const toast = useToast();
-  const { cfg, updateConfig, totals, reload } = useFlashcards();
+  const { cfg, updateConfig, reload } = useFlashcards();
   const [f, setF] = useState(() => toForm(cfg));
   const [saving, setSaving] = useState(false);
-  const [remind, setRemind] = useState(false);
-  const [time, setTime] = useState('20:00');
 
   const [formFor, setFormFor] = useState(cfg);
   if (formFor !== cfg) {
     setFormFor(cfg);
     setF(toForm(cfg));
   }
-  useEffect(() => {
-    getReminderPrefs().then((p) => {
-      setRemind(p.enabled);
-      setTime(`${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}`);
-    });
-  }, []);
 
   const set = (k: keyof typeof f) => (v: string) => setF((cur) => ({ ...cur, [k]: v }));
 
@@ -75,23 +53,6 @@ export default function FlashcardSettings() {
       };
       await updateConfig(next);
 
-      const m = /^(\d{1,2}):(\d{2})$/.exec(time.trim());
-      if (remind && !m) throw new Error('Reminder time: use HH:MM, e.g. 20:00');
-      if (remindersSupported) {
-        if (remind) {
-          const ok = await ensureNotificationPermission();
-          if (!ok) {
-            setRemind(false);
-            throw new Error('Notifications are off for Mantis. Turn them on in Android settings.');
-          }
-          await setReminderPrefs({ enabled: true, hour: Number(m![1]) % 24, minute: Number(m![2]) % 60 });
-          const s = await stats();
-          await scheduleDailyReminders(s, totals.new);
-        } else {
-          await setReminderPrefs({ enabled: false, hour: m ? Number(m[1]) : 20, minute: m ? Number(m[2]) : 0 });
-          await cancelAllReminders();
-        }
-      }
       reload();
       toast('Saved');
     } catch (e) {
@@ -103,28 +64,11 @@ export default function FlashcardSettings() {
 
   return (
     <Page focus>
-      <TopBar onBack={() => router.back()} title="Study options" />
-
-      <H2>Reminders</H2>
-      <Card style={{ gap: 14 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-          <Bell size={18} strokeWidth={1.75} color={c.fg2} />
-          <View style={{ flex: 1 }}>
-            <T size={15} weight={500}>
-              Daily reminder
-            </T>
-            <T size={13} tone="fg3">
-              {remindersSupported ? 'Tells you how many cards are due' : 'Reminders work in the Android app'}
-            </T>
-          </View>
-          <Toggle value={remind} onChange={(v) => remindersSupported && setRemind(v)} />
-        </View>
-        {remind && <TextField label="Time" value={time} onChangeText={setTime} placeholder="20:00" keyboardType="numbers-and-punctuation" />}
-      </Card>
+      <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/flashcards'))} title="Study options" />
 
       <H2>Daily limits</H2>
       <Card style={{ gap: 14 }}>
-        <TextField label="New cards/day" keyboardType="number-pad" value={f.newPerDay} onChangeText={set('newPerDay')} hint="Per deck, like Anki." />
+        <TextField label="New cards/day" keyboardType="number-pad" value={f.newPerDay} onChangeText={set('newPerDay')} hint="For each top-level deck, like Anki. Sub-decks share it." />
         <TextField label="Maximum reviews/day" keyboardType="number-pad" value={f.reviewsPerDay} onChangeText={set('reviewsPerDay')} />
         <Picker
           label="New card order"
@@ -157,6 +101,9 @@ export default function FlashcardSettings() {
 
       <Button size="lg" fullWidth loading={saving} onPress={save}>
         Save
+      </Button>
+      <Button variant="ghost" fullWidth onPress={() => router.push('/goals')}>
+        Goals, schedule and reminders
       </Button>
       <Button variant="ghost" fullWidth onPress={() => setF(toForm(DEFAULT_CONFIG))}>
         Restore Anki defaults

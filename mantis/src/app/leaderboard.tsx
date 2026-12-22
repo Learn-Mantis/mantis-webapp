@@ -64,7 +64,7 @@ export default function LeaderboardScreen() {
 
   return (
     <Page focus>
-      <TopBar onBack={() => router.back()} title="Leaderboard" />
+      <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/battle'))} title="Leaderboard" />
       <Tabs
         value={period}
         onChange={setPeriod}

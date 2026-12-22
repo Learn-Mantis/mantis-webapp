@@ -15,7 +15,7 @@ export default function QBankScreen() {
           icon={<BookOpen size={24} strokeWidth={1.75} color={c.fg3} />}
           title="Question bank is on its way"
           body="Subject-wise practice with explanations and bookmarks. Until then, battles use the same questions."
-          action={<Button onPress={() => router.push('/battle')}>Practise in a battle</Button>}
+          action={<Button onPress={() => router.push('/battle/new')}>Practise in a battle</Button>}
         />
       </Card>
     </Page>

@@ -1,16 +1,10 @@
+import { DEFAULT_REMINDERS, type ReminderPrefs } from './reminder-plan';
 
-/** Reminders are a phone feature: on the website these are no-ops. */
-
-export interface ReminderPrefs {
-  enabled: boolean;
-  hour: number;
-  minute: number;
-}
-
+/** Reminders are a phone feature: a closed web page can't notify. */
 export const remindersSupported = false;
 
 export async function getReminderPrefs(): Promise<ReminderPrefs> {
-  return { enabled: false, hour: 20, minute: 0 };
+  return DEFAULT_REMINDERS;
 }
 export async function setReminderPrefs() {}
 export async function ensureNotificationPermission(): Promise<boolean> {
@@ -18,4 +12,4 @@ export async function ensureNotificationPermission(): Promise<boolean> {
 }
 export async function scheduleDailyReminders() {}
 export async function scheduleLearningReminder() {}
-export async function cancelAllReminders() {}
+export async function cancelLearningReminder() {}

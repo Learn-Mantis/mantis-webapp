@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
-import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
-import { Check, Eye, EyeOff } from 'lucide-react-native';
+import { Pressable, ScrollView, TextInput, View, type TextInputProps } from 'react-native';
+import { Check, ChevronDown, ChevronRight, Eye, EyeOff } from 'lucide-react-native';
 import { FONTS, useTheme } from '@/lib/theme';
 import { T } from './Text';
 
@@ -90,24 +90,50 @@ export function PasswordField(props: Omit<FieldProps, 'secureTextEntry' | 'trail
 }
 
 /** One-tap choice row, used where the web app had <select>. */
-export function ChoiceCard({ title, subtitle, selected, onPress }: { title: string; subtitle?: string; selected?: boolean; onPress: () => void }) {
+export function ChoiceCard({
+  title,
+  subtitle,
+  selected,
+  onPress,
+  icon,
+  meta,
+  chevron,
+  disabled,
+}: {
+  title: string;
+  subtitle?: string;
+  selected?: boolean;
+  onPress: () => void;
+  icon?: ReactNode;
+  meta?: string;
+  chevron?: boolean;
+  disabled?: boolean;
+}) {
   const { c } = useTheme();
   return (
     <Pressable
       onPress={onPress}
-      style={{
-        minHeight: 52,
+      disabled={disabled}
+      accessibilityRole="button"
+      style={({ pressed }) => ({
+        opacity: disabled ? 0.5 : 1,
+        minHeight: 56,
         borderRadius: 14,
         borderWidth: selected ? 1.5 : 1,
         borderColor: selected ? c.inverse : c.line2,
-        backgroundColor: selected ? c.sunken : c.surface,
+        backgroundColor: selected || pressed ? c.sunken : c.surface,
         paddingHorizontal: 16,
         paddingVertical: 10,
         flexDirection: 'row',
         alignItems: 'center',
         gap: 12,
-      }}
+      })}
     >
+      {icon && (
+        <View style={{ width: 40, height: 40, borderRadius: 12, backgroundColor: selected ? c.surface : c.sunken, alignItems: 'center', justifyContent: 'center' }}>
+          {icon}
+        </View>
+      )}
       <View style={{ flex: 1 }}>
         <T size={15} weight={500}>
           {title}
@@ -118,7 +144,13 @@ export function ChoiceCard({ title, subtitle, selected, onPress }: { title: stri
           </T>
         )}
       </View>
+      {meta && (
+        <T size={13} mono tone="fg3">
+          {meta}
+        </T>
+      )}
       {selected && <Check size={18} strokeWidth={2} color={c.fg} />}
+      {chevron && <ChevronRight size={18} strokeWidth={1.75} color={c.fg4} />}
     </Pressable>
   );
 }
@@ -145,12 +177,15 @@ export function Picker<V extends string>({
       </T>
       <Pressable
         onPress={() => setOpen((o) => !o)}
-        style={{ height: 48, borderRadius: 12, borderWidth: 1, borderColor: open ? c.focus : c.line2, backgroundColor: c.surface, paddingHorizontal: 14, justifyContent: 'center' }}
+        style={{ height: 48, borderRadius: 12, borderWidth: 1, borderColor: open ? c.focus : c.line2, backgroundColor: c.surface, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 8 }}
       >
-        <T size={15}>{current}</T>
+        <T size={15} numberOfLines={1} style={{ flex: 1 }}>
+          {current.trim()}
+        </T>
+        <ChevronDown size={18} strokeWidth={1.75} color={c.fg3} style={{ transform: [{ rotate: open ? '180deg' : '0deg' }] }} />
       </Pressable>
       {open && (
-        <View style={{ borderRadius: 12, borderWidth: 1, borderColor: c.line2, overflow: 'hidden' }}>
+        <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={{ maxHeight: 280, borderRadius: 12, borderWidth: 1, borderColor: c.line2 }}>
           {options.map((o, i) => (
             <Pressable
               key={o.value}
@@ -171,7 +206,7 @@ export function Picker<V extends string>({
               </T>
             </Pressable>
           ))}
-        </View>
+        </ScrollView>
       )}
     </View>
   );

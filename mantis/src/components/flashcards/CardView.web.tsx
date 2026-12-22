@@ -31,6 +31,11 @@ export function CardView({ card, side, onTap }: Props) {
         style={{ flex: 1, width: '100%', height: '100%', border: 0, background: 'transparent' }}
         onLoad={(e) => {
           const doc = (e.currentTarget as HTMLIFrameElement).contentDocument;
+          // Keys typed while the card has focus go to the page's shortcuts.
+          doc?.addEventListener('keydown', (ev) => {
+            if ([' ', 'Enter', '1', '2', '3', '4', 'Escape'].includes(ev.key)) ev.preventDefault();
+            window.dispatchEvent(new KeyboardEvent('keydown', { key: ev.key, code: ev.code, ctrlKey: ev.ctrlKey, metaKey: ev.metaKey, altKey: ev.altKey }));
+          });
           doc?.addEventListener('click', (ev) => {
             const el = ev.target as HTMLElement | null;
             if (el?.closest('a,audio,details,summary')) return;

@@ -12,14 +12,19 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Card, EmptyState, ListRow, ProgressBar, StatTile } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
-import { buryCard, flattenTree, setSuspended, studyQueue, toSchedState, type StudyCard } from '@/features/flashcards/api';
+import { flattenTree, practiceCards, setSuspended, studyQueue, studyQueues, toSchedState, type StudyCard } from '@/features/flashcards/api';
+import { buriedCards, buryCard } from '@/features/flashcards/bury';
 import { flushOutbox, saveAnswer } from '@/features/flashcards/outbox';
-import { scheduleLearningReminder } from '@/features/flashcards/reminders';
+import { cancelLearningReminder, scheduleLearningReminder } from '@/features/flashcards/reminders';
 import { answerCard, formatDelay, previewIntervals, RATINGS, startOfStudyDay, type Rating, type SchedState } from '@/features/flashcards/scheduler';
 import { useFlashcards } from '@/features/flashcards/store';
 import { useTheme } from '@/lib/theme';
 
 const LEARN_AHEAD_MS = 20 * 60_000;
+const PRACTICE: { rating: Rating; label: string }[] = [
+  { rating: 1, label: 'Again' },
+  { rating: 3, label: 'Got it' },
+];
 
 type Item = { card: StudyCard; state: SchedState | null };
 type Queue = { learning: Item[]; reviews: Item[]; news: Item[] };
@@ -35,14 +40,42 @@ function bucketOf(s: SchedState | null): Bucket {
 export default function StudyScreen() {
   const { deckId, mode } = useLocalSearchParams<{ deckId: string; mode?: string }>();
   const { c } = useTheme();
+  const { ready, error, reload } = useFlashcards();
+  // Limits come from the library, so wait for it (deep links, reloads).
+  if (!ready) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 16, padding: 24, backgroundColor: c.app }}>
+        {error ? (
+          <>
+            <T size={15} tone="fg2" align="center">
+              Couldn’t load your decks. Check your connection.
+            </T>
+            <Button onPress={reload} style={{ alignSelf: 'center' }}>
+              Try again
+            </Button>
+          </>
+        ) : (
+          <ActivityIndicator color={c.fg3} />
+        )}
+      </View>
+    );
+  }
+  return <Session key={`${deckId}:${mode ?? ''}`} deckId={deckId} practice={mode === 'practice' || mode === 'all'} />;
+}
+
+/**
+ * One sitting. `practice` runs through cards without touching the schedule or
+ * stats: seeing a card early must not push its next review further away.
+ */
+function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
+  const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const toast = useToast();
-  const { cfg, tree, totals, rows, reload } = useFlashcards();
+  const { cfg, tree, rows, reload, goal, plan } = useFlashcards();
 
   const all = deckId === 'all';
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === deckId), [tree, deckId]);
-  const title = all ? 'Due today' : (node?.deck.title ?? rows.find((r) => r.id === deckId)?.title ?? 'Study');
-  const isMine = Boolean(rows.find((r) => r.id === deckId)?.is_mine);
+  const title = all ? 'Everything due' : (node?.deck.title ?? 'Study');
 
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState<Queue>({ learning: [], reviews: [], news: [] });
@@ -50,6 +83,8 @@ export default function StudyScreen() {
   const [side, setSide] = useState<'front' | 'back'>('front');
   const [tally, setTally] = useState({ again: 0, hard: 0, good: 0, easy: 0, xp: 0, ms: 0 });
   const [initialTotal, setInitialTotal] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const [goalAtStart] = useState(goal);
   const [menu, setMenu] = useState(false);
   const [editing, setEditing] = useState(false);
   const [clock, setClock] = useState(Date.now());
@@ -95,18 +130,21 @@ export default function StudyScreen() {
   // Load the queue (after sending any answers saved offline).
   useEffect(() => {
     let alive = true;
+    cancelLearningReminder().catch(() => {});
     (async () => {
       await flushOutbox().catch(() => 0);
-      const limits = all
-        ? { newLimit: totals.new, reviewLimit: totals.review }
-        : { newLimit: node?.due.new ?? cfg.newPerDay, reviewLimit: node?.due.review ?? cfg.reviewsPerDay };
       try {
-        const cards = await studyQueue(all ? null : deckId, limits, mode === 'all' ? 'all' : 'due');
+        const buried = practice ? new Set<string>() : await buriedCards();
+        const fetched = practice
+          ? await practiceCards((node ? flattenTree([node]) : flattenTree(tree)).map((n) => n.deck.id), true)
+          : all
+            ? await studyQueues(tree)
+            : await studyQueue(deckId, { newLimit: node?.due.new ?? 0, reviewLimit: node?.due.review ?? 0 });
         if (!alive) return;
-        const items = cards.map((card) => ({ card, state: toSchedState(card) }));
+        const items = fetched.filter((x) => !buried.has(x.id)).map((card) => ({ card, state: toSchedState(card) }));
         setInitialTotal(items.length);
         commit(
-          mode === 'all'
+          practice
             ? { learning: [], reviews: items, news: [] }
             : {
                 learning: items.filter((i) => bucketOf(i.state) === 'learn'),
@@ -115,6 +153,8 @@ export default function StudyScreen() {
               },
         );
       } catch (e) {
+        if (!alive) return;
+        setFailed(true);
         toast(e instanceof Error ? e.message : 'Could not load cards', 'error');
       } finally {
         if (alive) setLoading(false);
@@ -165,6 +205,14 @@ export default function StudyScreen() {
   const grade = useCallback(
     (rating: Rating) => {
       if (!current || side !== 'back') return;
+      if (practice) {
+        const rest = without(current.from, current.card.id);
+        // Missed: it comes round again at the end.
+        if (rating === 1) rest.reviews = [...rest.reviews, { card: current.card, state: null }];
+        setTally((t) => ({ ...t, [rating === 1 ? 'again' : 'good']: t[rating === 1 ? 'again' : 'good'] + 1 }));
+        commit(rest);
+        return;
+      }
       const now = new Date();
       const next = answerCard(current.state, rating, cfg, now);
       const ms = Math.min(60_000, Date.now() - shownAt.current);
@@ -184,13 +232,15 @@ export default function StudyScreen() {
       setTally((t) => ({ ...t, [key]: t[key] + 1, xp: t.xp + (rating === 1 ? 5 : rating === 2 ? 10 : 15), ms: t.ms + ms }));
       commit(rest);
     },
-    [current, side, cfg, toast, commit],
+    [current, side, cfg, toast, commit, practice],
   );
 
   // Space / Enter flips, 1–4 grade, Esc leaves (web / keyboards).
   useEffect(() => {
     if (Platform.OS !== 'web') return;
     function onKey(e: KeyboardEvent) {
+      // Typing in the card editor (or using an open sheet) isn't grading.
+      if (menu || editing || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement | null)?.closest?.('input, textarea')) return;
       if (e.key === 'Escape') return close();
       if (e.code === 'Space' || e.key === 'Enter') {
         e.preventDefault();
@@ -198,11 +248,11 @@ export default function StudyScreen() {
         return;
       }
       const n = Number(e.key);
-      if (n >= 1 && n <= 4) grade(n as Rating);
+      if (n >= 1 && n <= (practice ? 2 : 4)) grade((practice && n === 2 ? 3 : n) as Rating);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [grade]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [grade, menu, editing, practice]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function close() {
     reload();
@@ -232,6 +282,8 @@ export default function StudyScreen() {
   };
   const cur = current ? bucketOf(current.state) : null;
   const previews = current ? previewIntervals(current.state, cfg) : null;
+  const isMine = Boolean(current && rows.find((r) => r.id === current.card.deck_id)?.is_mine);
+  const goalDone = goalAtStart.done + (plan.unit === 'minutes' ? Math.floor(tally.ms / 60000) : reviewed);
   const left = counts.new + counts.learn + counts.review;
   const progress = initialTotal ? Math.min(100, (reviewed / (reviewed + left || 1)) * 100) : 0;
   const nextLearn = learning.length ? Math.min(...learning.map((i) => new Date(i.state!.dueAt).getTime())) : null;
@@ -243,7 +295,7 @@ export default function StudyScreen() {
           backIcon="x"
           onBack={close}
           title={title}
-          subtitle={loading ? 'Loading…' : finished ? 'Done' : `${reviewed} reviewed`}
+          subtitle={loading ? 'Loading…' : practice ? `Practice · ${left} left` : finished ? 'Done' : `Goal ${goalDone}/${goalAtStart.target}${plan.unit === 'minutes' ? ' min' : ''}`}
           actions={
             current ? (
               <IconButton label="Card actions" onPress={() => setMenu(true)}>
@@ -261,7 +313,7 @@ export default function StudyScreen() {
         ) : current && previews ? (
           <>
             {/* Anki's counts: the current card's queue is underlined. */}
-            <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 14, paddingTop: 14 }}>
+            {!practice && <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 14, paddingTop: 14 }}>
               {(
                 [
                   ['new', counts.new, c.onInfo],
@@ -273,7 +325,7 @@ export default function StudyScreen() {
                   {n}
                 </T>
               ))}
-            </View>
+            </View>}
             <View style={{ flex: 1, paddingVertical: 16 }}>
               <Pressable
                 onPress={() => side === 'front' && setSide('back')}
@@ -285,7 +337,7 @@ export default function StudyScreen() {
             <View style={{ gap: 8, paddingBottom: Math.max(insets.bottom, 20), paddingTop: 4 }}>
               {side === 'back' ? (
                 <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {RATINGS.map(({ rating, label }) => (
+                  {(practice ? PRACTICE : RATINGS).map(({ rating, label }) => (
                     <Pressable
                       key={rating}
                       onPress={() => grade(rating)}
@@ -304,9 +356,11 @@ export default function StudyScreen() {
                       <T size={15} weight={600} tone={rating === 1 ? 'onIncorrect' : rating === 3 ? 'onCorrect' : 'fg'}>
                         {label}
                       </T>
-                      <T size={12} mono tone="fg3">
-                        {previews[rating]}
-                      </T>
+                      {!practice && (
+                        <T size={12} mono tone="fg3">
+                          {previews[rating]}
+                        </T>
+                      )}
                     </Pressable>
                   ))}
                 </View>
@@ -317,7 +371,7 @@ export default function StudyScreen() {
               )}
               {Platform.OS === 'web' && (
                 <T size={12} tone="fg4" align="center">
-                  Space to flip · 1–4 to grade · Esc to leave
+                  {`Space to flip · 1–${practice ? 2 : 4} to grade · Esc to leave`}
                 </T>
               )}
             </View>
@@ -327,9 +381,13 @@ export default function StudyScreen() {
             <View style={{ flex: 1, justifyContent: 'center', gap: 16 }}>
               <EmptyState
                 icon={<CircleCheck size={24} strokeWidth={1.75} color={c.fg3} />}
-                title={done || !nextLearn ? 'All caught up' : 'Nice work for now'}
+                title={failed ? 'Couldn’t load the cards' : practice && initialTotal ? 'Practice done' : done || !nextLearn ? 'All caught up' : 'Nice work for now'}
                 body={
-                  nextLearn
+                  failed
+                    ? 'Check your connection and try again.'
+                    : practice && initialTotal
+                    ? 'Practice doesn’t change when cards are due.'
+                    : nextLearn
                     ? `${learning.length} ${learning.length === 1 ? 'card comes' : 'cards come'} back in ${formatDelay(new Date(clock), new Date(nextLearn).toISOString())}. Stay here or come back later.`
                     : initialTotal === 0
                       ? 'Nothing is due in this deck right now. New cards unlock each day.'
@@ -340,12 +398,19 @@ export default function StudyScreen() {
                 <View style={{ flexDirection: 'row', gap: 10 }}>
                   <StatTile label="Reviewed" value={reviewed} />
                   <StatTile label="Recalled" value={recall} unit="%" />
-                  <StatTile label="XP" value={`+${tally.xp}`} />
+                  {!practice && <StatTile label="XP" value={`+${tally.xp}`} />}
                 </View>
               )}
-              {initialTotal === 0 && !all && (
-                <Button variant="secondary" fullWidth onPress={() => router.replace(`/study/${deckId}?mode=all`)}>
-                  Review the whole deck
+              {!practice && !failed && reviewed > 0 && (
+                <T size={14} tone={goalDone >= goalAtStart.target ? 'onCorrect' : 'fg3'} align="center">
+                  {goalDone >= goalAtStart.target
+                    ? 'You reached today’s goal.'
+                    : `${goalAtStart.target - goalDone} ${plan.unit === 'minutes' ? 'min' : 'cards'} left to reach today’s goal.`}
+                </T>
+              )}
+              {initialTotal === 0 && !all && !practice && !failed && (
+                <Button variant="secondary" fullWidth onPress={() => router.replace(`/study/${deckId}?mode=practice`)}>
+                  Practise this deck
                 </Button>
               )}
             </View>
@@ -372,7 +437,7 @@ export default function StudyScreen() {
               }}
             />
           )}
-          <ListRow title="Bury" subtitle="Hide it until tomorrow" chevron divider onPress={() => skip('bury')} />
+          {!practice && <ListRow title="Bury" subtitle="Hide it until tomorrow" chevron divider onPress={() => skip('bury')} />}
           <ListRow title="Suspend" subtitle="Stop showing it (undo from the deck page)" chevron onPress={() => skip('suspend')} />
         </Card>
       </Sheet>
@@ -390,6 +455,7 @@ export default function StudyScreen() {
             mnemonic: current.card.mnemonic,
             subject: current.card.subject,
             front_html: current.card.front_html,
+            back_html: current.card.back_html,
             position: 0,
           }}
           onSaved={() => toast('Changes show next time this card comes up', 'info')}

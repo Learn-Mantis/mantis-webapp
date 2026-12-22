@@ -1,7 +1,8 @@
-import { router } from 'expo-router';
+import { useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import { AtSign, MailCheck } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
+import { GoogleButton } from '@/components/GoogleButton';
 import { Button, Chip } from '@/components/ui/controls';
 import { PasswordField, TextField } from '@/components/ui/Field';
 import { Page, TopBar } from '@/components/ui/Page';
@@ -9,6 +10,7 @@ import { EmptyState, ProgressBar } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
 import { useSession } from '@/features/auth/session';
+import { safeNext } from '@/lib/site';
 import { supabase } from '@/lib/supabase';
 import { useTheme } from '@/lib/theme';
 
@@ -32,6 +34,8 @@ const likeExact = (s: string) => s.replace(/[\\%_]/g, (m) => `\\${m}`);
 
 export default function SignupScreen() {
   const { c } = useTheme();
+  const router = useRouter();
+  const { next: after } = useLocalSearchParams<{ next?: string }>();
   const toast = useToast();
   const { signUp } = useSession();
   const [step, setStep] = useState<0 | 1 | 'sent'>(0);
@@ -70,7 +74,7 @@ export default function SignupScreen() {
         battle_username: name,
       });
       if (needsConfirmation) setStep('sent');
-      else router.replace('/');
+      else router.dismissTo(safeNext(after) as Href);
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Could not sign up', 'error');
     } finally {
@@ -80,7 +84,7 @@ export default function SignupScreen() {
 
   if (step === 'sent') {
     return (
-      <Page focus>
+      <Page focus narrow>
         <EmptyState
           icon={<MailCheck size={24} strokeWidth={1.75} color={c.fg3} />}
           title="Check your email"
@@ -96,8 +100,8 @@ export default function SignupScreen() {
   }
 
   return (
-    <Page focus>
-      <TopBar onBack={() => (step === 0 ? router.back() : setStep(0))} title={`Step ${step === 0 ? 1 : 2} of 2`} />
+    <Page focus narrow>
+      <TopBar onBack={() => (step === 1 ? setStep(0) : router.canGoBack() ? router.back() : router.replace('/'))} title={`Step ${step === 0 ? 1 : 2} of 2`} />
       <ProgressBar progress={step === 0 ? 50 : 100} height={4} />
       <T size={26} lh={32} weight={600} tracking={-0.5} style={{ marginVertical: 8 }}>
         {step === 0 ? 'Create your account' : 'Pick a username'}
@@ -111,6 +115,7 @@ export default function SignupScreen() {
           <Button size="lg" fullWidth onPress={next}>
             Continue
           </Button>
+          <GoogleButton />
           <View style={{ flexDirection: 'row', justifyContent: 'center', gap: 6 }}>
             <T size={14} tone="fg3">
               Have an account?
@@ -141,6 +146,9 @@ export default function SignupScreen() {
               </Chip>
             ))}
           </View>
+          <T size={13} tone="fg3">
+            You can add your college, exam and daily goal later in your profile.
+          </T>
           <Button size="lg" fullWidth loading={loading} onPress={finish}>
             Create account
           </Button>

@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, View, type StyleProp, type ViewStyle } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { ChevronRight } from 'lucide-react-native';
+import { ArrowDownRight, ArrowUpRight, ChevronRight, Timer as TimerIcon } from 'lucide-react-native';
 import { useTheme } from '@/lib/theme';
 import { T } from './Text';
 
@@ -45,6 +45,7 @@ export function ListRow({
   icon,
   leading,
   title,
+  titleLines = 1,
   subtitle,
   trailing,
   chevron,
@@ -56,6 +57,8 @@ export function ListRow({
   icon?: ReactNode;
   leading?: ReactNode;
   title: string;
+  /** Lines the title may wrap to. */
+  titleLines?: number;
   subtitle?: string | null;
   trailing?: ReactNode;
   chevron?: boolean;
@@ -89,7 +92,7 @@ export function ListRow({
       )}
       {leading}
       <View style={{ flex: 1, minWidth: 0 }}>
-        <T size={15} lh={22} weight={500} numberOfLines={1}>
+        <T size={15} lh={titleLines > 1 ? 20 : 22} weight={500} numberOfLines={titleLines}>
           {title}
         </T>
         {subtitle ? (
@@ -165,7 +168,7 @@ export function ProgressBar({ progress, height = 6, tone = 'accent' }: { progres
   );
 }
 
-export function ProgressRing({ progress, size = 72, stroke = 6, children }: { progress: number; size?: number; stroke?: number; children?: ReactNode }) {
+export function ProgressRing({ progress, size = 72, stroke = 6, color, children }: { progress: number; size?: number; stroke?: number; color?: string; children?: ReactNode }) {
   const { c } = useTheme();
   const r = (size - stroke) / 2;
   const circ = 2 * Math.PI * r;
@@ -178,7 +181,7 @@ export function ProgressRing({ progress, size = 72, stroke = 6, children }: { pr
           cx={size / 2}
           cy={size / 2}
           r={r}
-          stroke={c.accent}
+          stroke={color ?? c.accent}
           strokeWidth={stroke}
           fill="none"
           strokeLinecap="round"
@@ -187,6 +190,68 @@ export function ProgressRing({ progress, size = 72, stroke = 6, children }: { pr
         />
       </Svg>
       <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>{children}</View>
+    </View>
+  );
+}
+
+export type Segment = 'correct' | 'incorrect' | 'current' | 'skipped' | 'pending';
+
+/** One bar per question. */
+export function SegmentBar({ segments }: { segments: Segment[] }) {
+  const { c } = useTheme();
+  const color = { correct: c.correctSolid, incorrect: c.incorrectSolid, current: c.fg, skipped: c.line3, pending: c.track };
+  return (
+    <View style={{ flexDirection: 'row', gap: segments.length > 20 ? 2 : 3 }}>
+      {segments.map((s, i) => (
+        <View key={i} style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: color[s] }} />
+      ))}
+    </View>
+  );
+}
+
+/** Signed rating change: green up, clay down. */
+export function RatingDelta({ value, size = 'md', showIcon = true }: { value: number; size?: 'sm' | 'md' | 'lg'; showIcon?: boolean }) {
+  const { c } = useTheme();
+  const fs = size === 'lg' ? 28 : size === 'sm' ? 12 : 14;
+  const color = value > 0 ? c.onCorrect : value < 0 ? c.onIncorrect : c.fg3;
+  const Icon = value > 0 ? ArrowUpRight : ArrowDownRight;
+  return (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: size === 'lg' ? 6 : 3 }}>
+      {showIcon && value !== 0 && <Icon size={size === 'lg' ? 22 : fs + 2} strokeWidth={2} color={color} />}
+      <T size={fs} mono color={color}>
+        {value > 0 ? `+${value}` : value < 0 ? `−${Math.abs(value)}` : '±0'}
+      </T>
+    </View>
+  );
+}
+
+export function mmss(seconds: number) {
+  const s = Math.max(0, Math.ceil(seconds));
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** Countdown. Low time turns honey (never red). */
+export function Countdown({ seconds, total, ring, warnAt = 10 }: { seconds: number; total?: number; ring?: boolean; warnAt?: number }) {
+  const { c } = useTheme();
+  const warn = seconds <= warnAt;
+  if (ring) {
+    return (
+      <ProgressRing progress={total ? (seconds / total) * 100 : 100} size={40} stroke={3.5} color={warn ? c.highlight : c.fg}>
+        <T size={13} mono tone={warn ? 'onHighlight' : 'fg'}>
+          {Math.max(0, Math.ceil(seconds))}
+        </T>
+      </ProgressRing>
+    );
+  }
+  return (
+    <View
+      accessibilityRole="timer"
+      style={{ height: 32, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 16, paddingHorizontal: 12, backgroundColor: warn ? c.highlightSoft : c.sunken }}
+    >
+      <TimerIcon size={16} strokeWidth={1.75} color={warn ? c.onHighlight : c.fg2} />
+      <T size={14} mono tone={warn ? 'onHighlight' : 'fg2'}>
+        {mmss(seconds)}
+      </T>
     </View>
   );
 }

@@ -130,7 +130,7 @@ export default function ImportScreen() {
 
   return (
     <Page focus>
-      <TopBar onBack={() => router.back()} title="Import cards" />
+      <TopBar onBack={() => (router.canGoBack() ? router.back() : router.replace('/flashcards'))} title="Import cards" />
       <SegmentedControl
         value={mode}
         onChange={setMode}
