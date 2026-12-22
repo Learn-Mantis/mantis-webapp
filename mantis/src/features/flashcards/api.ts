@@ -1,3 +1,4 @@
+import { typeFilter, type CardType } from './card-types';
 import { supabase, timeZone } from '@/lib/supabase';
 import { escapeHtml } from './html';
 import { DEFAULT_CONFIG, type CardState, type Rating, type SchedConfig, type SchedState } from './scheduler';
@@ -183,8 +184,9 @@ export interface DeckNode {
 }
 
 /**
- * Nests decks and rolls counts up the tree. The daily limits apply to every
- * deck and, as in Anki, a sub-deck can't offer more than its parent has left.
+ * Nests decks and rolls counts up the tree. The daily limits apply to the deck
+ * you open: a folder's limit covers a sitting on the whole folder, and (Anki's
+ * default) doesn't stop you opening another deck inside it.
  */
 export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
   const byParent = new Map<string | null, DeckRow[]>();
@@ -220,15 +222,12 @@ export function buildDeckTree(rows: DeckRow[], cfg: SchedConfig): DeckNode[] {
       },
     };
   };
-  const cap = (n: DeckNode) => {
-    for (const k of n.children) {
-      k.due.new = Math.min(k.due.new, n.due.new);
-      k.due.review = Math.min(k.due.review, n.due.review);
-      cap(k);
-    }
-    return n;
-  };
-  return (byParent.get(null) ?? []).map((d) => cap(build(d, 0)));
+  return (byParent.get(null) ?? []).map((d) => build(d, 0));
+}
+
+/** How many new cards "Study more" adds once today's limit is used up (0: none left). */
+export function moreNew(node: DeckNode, cfg: SchedConfig): number {
+  return Math.min(node.unseen, cfg.newPerDay || 20);
 }
 type Raw = { n: number; l: number; r: number; nd: number; rd: number; c: number };
 
@@ -420,20 +419,95 @@ export async function deleteCard(id: string) {
 }
 
 /** Cards of one or more decks, with the person's own scheduling state. */
-export async function listCards(deckIds: string[], search = '', page = 0, pageSize = 50): Promise<CardRow[]> {
-  let q = supabase
-    .from('cards')
-    .select('id, deck_id, front, back, explanation, clinical_pearl, mnemonic, subject, front_html, back_html, position, card_reviews(state, interval_days, due_at, lapses, suspended)')
-    .in('deck_id', deckIds)
-    .order('position')
-    .order('id')
-    .range(page * pageSize, page * pageSize + pageSize - 1);
-  const term = search.trim().replace(/[\\%_]/g, (m) => `\\${m}`).replace(/["\\]/g, (m) => `\\${m}`);
+export type CardStatus = 'new' | 'learning' | 'due' | 'suspended';
+export type CardSort = 'deck' | 'forgotten' | 'soonest';
+export interface CardQuery {
+  search?: string;
+  type?: CardType | null;
+  status?: CardStatus | null;
+  /** 'forgotten' and 'soonest' list only cards already studied. */
+  sort?: CardSort;
+}
+const CARD_FIELDS = 'id, deck_id, front, back, explanation, clinical_pearl, mnemonic, subject, front_html, back_html, position';
+const REVIEW_FIELDS = 'state, interval_days, due_at, lapses, suspended';
+
+export async function listCards(deckIds: string[], opts: CardQuery = {}, page = 0, pageSize = 50): Promise<CardRow[]> {
+  const { type, status, sort = 'deck' } = opts;
+  const range = [page * pageSize, page * pageSize + pageSize - 1] as const;
+  const term = (opts.search ?? '').trim().replace(/[\\%_]/g, (m) => `\\${m}`).replace(/["\\]/g, (m) => `\\${m}`);
   // Quoted, so commas and brackets in the search text can't break the filter.
-  if (term) q = q.or(`front.ilike."%${term}%",back.ilike."%${term}%"`);
-  const { data, error } = await q;
+  const match = term ? `front.ilike."%${term}%",back.ilike."%${term}%"` : null;
+  const ofType = type ? await typeFilter(type) : null;
+
+  // Ordering by progress has to start from the person's own review rows.
+  if (sort !== 'deck') {
+    if (status === 'new') return []; // never studied: nothing to order by
+    let q = supabase.from('card_reviews').select(`${REVIEW_FIELDS}, cards!inner(${CARD_FIELDS})`).eq('user_id', await uid()).in('cards.deck_id', deckIds);
+    if (ofType) q = q.or(ofType, { referencedTable: 'cards' });
+    if (match) q = q.or(match, { referencedTable: 'cards' });
+    if (status === 'suspended') q = q.eq('suspended', true);
+    if (status === 'learning') q = q.eq('suspended', false).in('state', ['learning', 'relearning']);
+    if (status === 'due') q = q.eq('suspended', false).eq('state', 'review').lte('due_at', new Date().toISOString());
+    q = sort === 'forgotten' ? q.gt('lapses', 0).order('lapses', { ascending: false }) : q.neq('state', 'new').order('due_at');
+    const { data, error } = await q.order('card_id').range(...range);
+    fail(error);
+    return ((data ?? []) as unknown as (NonNullable<CardRow['card_reviews']>[number] & { cards: CardRow })[]).map(({ cards, ...r }) => ({ ...cards, card_reviews: [r] }));
+  }
+
+  const inner = status && status !== 'new' ? '!inner' : '';
+  let q = supabase.from('cards').select(`${CARD_FIELDS}, card_reviews${inner}(${REVIEW_FIELDS})`).in('deck_id', deckIds);
+  if (ofType) q = q.or(ofType);
+  if (match) q = q.or(match);
+  if (status === 'new') q = q.is('card_reviews', null);
+  if (status === 'suspended') q = q.eq('card_reviews.suspended', true);
+  if (status === 'learning') q = q.eq('card_reviews.suspended', false).in('card_reviews.state', ['learning', 'relearning']);
+  if (status === 'due') q = q.eq('card_reviews.suspended', false).eq('card_reviews.state', 'review').lte('card_reviews.due_at', new Date().toISOString());
+  const { data, error } = await q.order('position').order('id').range(...range);
   fail(error);
-  return (data as CardRow[]) ?? [];
+  return (data as unknown as CardRow[]) ?? [];
+}
+
+/** Today's cards of one type (e.g. only image occlusion), graded and scheduled as usual. */
+export async function studyQueueOfType(deckIds: string[], type: CardType, limits: { newLimit: number; reviewLimit: number; dayEnd: Date }): Promise<StudyCard[]> {
+  const fields = 'id, deck_id, front, back, front_html, back_html, explanation, clinical_pearl, mnemonic, subject, tags, note_types(css)';
+  const review = 'state, step, ease, interval_days, due_at, lapses, reps, suspended, buried_until';
+  const ofType = await typeFilter(type);
+  const [seen, fresh] = await Promise.all([
+    supabase
+      .from('card_reviews')
+      .select(`${review}, cards!inner(${fields})`)
+      .eq('user_id', await uid())
+      .eq('suspended', false)
+      .in('state', ['learning', 'relearning', 'review'])
+      .lt('due_at', limits.dayEnd.toISOString())
+      .in('cards.deck_id', deckIds)
+      .or(ofType, { referencedTable: 'cards' })
+      .order('due_at')
+      .limit(1000),
+    supabase
+      .from('cards')
+      .select(`${fields}, card_reviews(state)`)
+      .in('deck_id', deckIds)
+      .or(ofType)
+      .is('card_reviews', null)
+      .order('position')
+      .order('id')
+      .limit(Math.max(limits.newLimit, 1)),
+  ]);
+  fail(seen.error);
+  fail(fresh.error);
+  type Raw = Omit<StudyCard, 'css' | 'review'> & { note_types: { css: string } | null };
+  const toCard = ({ note_types, ...r }: Raw, rev: StudyCard['review']): StudyCard => ({ ...r, css: note_types?.css ?? null, review: rev });
+  let reviews = 0;
+  const due = ((seen.data ?? []) as unknown as (NonNullable<StudyCard['review']> & { buried_until: string | null; cards: Raw })[])
+    .filter((r) => {
+      if (r.state !== 'review') return true;
+      if (r.buried_until && new Date(r.buried_until) > new Date()) return false;
+      return ++reviews <= limits.reviewLimit;
+    })
+    .map(({ cards, ...r }) => toCard(cards, r));
+  const news = limits.newLimit > 0 ? ((fresh.data ?? []) as unknown as (Raw & { card_reviews?: unknown })[]).map(({ card_reviews: _, ...r }) => toCard(r as Raw, null)) : [];
+  return [...due, ...news];
 }
 
 /** The note-type CSS an imported card is styled with. */

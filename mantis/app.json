@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mantis",
     "slug": "mantis",
-    "version": "1.1.0",
+    "version": "1.1.1",
     "orientation": "portrait",
     "icon": "./assets/brand/mantis-app-icon-512.png",
     "scheme": "mantis",
@@ -23,7 +23,7 @@
         "android.permission.USE_EXACT_ALARM"
       ],
       "predictiveBackGestureEnabled": false,
-      "versionCode": 2
+      "versionCode": 3
     },
     "web": {
       "output": "single",

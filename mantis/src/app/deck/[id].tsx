@@ -5,14 +5,15 @@ import { Pressable, View } from 'react-native';
 import { CardView } from '@/components/flashcards/CardView';
 import { DeckList } from '@/components/flashcards/DeckList';
 import { CardEditorSheet, CreateDeckSheet, MoveDeckSheet, RenameDeckSheet } from '@/components/flashcards/sheets';
-import { Button, SegmentedControl, Toggle } from '@/components/ui/controls';
+import { Button, Chip, SegmentedControl, Toggle } from '@/components/ui/controls';
 import { TextField } from '@/components/ui/Field';
 import { Page, TopBar } from '@/components/ui/Page';
 import { Sheet } from '@/components/ui/Sheet';
 import { Card, EmptyState, H2, ListRow, Skeleton } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
-import { deleteCard, deleteDeck, exportDeck, flattenTree, listCards, noteCss, removeDeck, resetDeckProgress, setDeckPublic, setSuspended, type CardRow, type DeckRow } from '@/features/flashcards/api';
+import { deleteCard, deleteDeck, exportDeck, flattenTree, listCards, moreNew, noteCss, removeDeck, resetDeckProgress, setDeckPublic, setSuspended, type CardRow, type CardSort, type CardStatus, type DeckRow } from '@/features/flashcards/api';
+import { CARD_TYPES, cardTypeLabel, type CardType } from '@/features/flashcards/card-types';
 import { saveTextFile } from '@/features/flashcards/export';
 import { useFlashcards } from '@/features/flashcards/store';
 import { subjectName } from '@/lib/config/subjects';
@@ -20,6 +21,35 @@ import { confirm } from '@/lib/confirm';
 import { useTheme } from '@/lib/theme';
 
 const PAGE = 50;
+const STATUSES: { id: CardStatus; label: string }[] = [
+  { id: 'new', label: 'New' },
+  { id: 'learning', label: 'Learning' },
+  { id: 'due', label: 'Due now' },
+  { id: 'suspended', label: 'Suspended' },
+];
+const SORTS: { id: CardSort; label: string }[] = [
+  { id: 'deck', label: 'Deck order' },
+  { id: 'soonest', label: 'Due soonest' },
+  { id: 'forgotten', label: 'Most forgotten' },
+];
+
+/** One labelled row of filter chips. Tapping the chosen one clears it. */
+function FilterRow<V extends string>({ label, options, value, onChange }: { label: string; options: { id: V; label: string }[]; value: V | null; onChange: (v: V) => void }) {
+  return (
+    <View style={{ gap: 6 }}>
+      <T size={13} weight={500} tone="fg3">
+        {label}
+      </T>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+        {options.map((o) => (
+          <Chip key={o.id} active={value === o.id} onPress={() => onChange(o.id)}>
+            {o.label}
+          </Chip>
+        ))}
+      </View>
+    </View>
+  );
+}
 
 /** "New", "Learning", "12d", "Suspended": where this card is for you. */
 function cardState(card: CardRow): string {
@@ -50,13 +80,16 @@ export default function DeckScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { c } = useTheme();
   const toast = useToast();
-  const { tree, reload, ready } = useFlashcards();
+  const { tree, cfg, reload, ready } = useFlashcards();
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === id), [tree, id]);
   const deck = node?.deck;
   const scope = useMemo(() => (node ? flattenTree([node]) : []), [node]);
   const scopeKey = scope.map((n) => n.deck.id).join(',');
 
   const [search, setSearch] = useState('');
+  const [type, setType] = useState<CardType | null>(null);
+  const [status, setStatus] = useState<CardStatus | null>(null);
+  const [sort, setSort] = useState<CardSort>('deck');
   const [cards, setCards] = useState<CardRow[] | null>(null);
   const [page, setPage] = useState(0);
   const [more, setMore] = useState(false);
@@ -81,7 +114,7 @@ export default function DeckScreen() {
       if (!scopeKey) return;
       const mine = ++request.current;
       try {
-        const list = await listCards(scopeKey.split(','), q, p, PAGE);
+        const list = await listCards(scopeKey.split(','), { search: q, type, status, sort }, p, PAGE);
         if (mine !== request.current) return; // a newer search has started
         setCards((cur) => (p === 0 ? list : [...(cur ?? []), ...list]));
         setMore(list.length === PAGE);
@@ -93,7 +126,7 @@ export default function DeckScreen() {
         }
       }
     },
-    [scopeKey, toast],
+    [scopeKey, toast, type, status, sort],
   );
   useEffect(() => {
     const t = setTimeout(() => load(0, search), search ? 250 : 0);
@@ -122,6 +155,8 @@ export default function DeckScreen() {
   }
 
   const dueTotal = node.due.new + node.due.learn + node.due.review;
+  const extra = moreNew(node, cfg);
+  const filtered = Boolean(search || type || status || sort !== 'deck');
   const folder = node.children.length > 0;
   const openDeckMine = open ? scope.find((n) => n.deck.id === open.deck_id)?.deck.is_mine : false;
   const openSuspended = Boolean(open?.card_reviews?.[0]?.suspended);
@@ -201,12 +236,23 @@ export default function DeckScreen() {
             </View>
           ))}
         </View>
-        <Button size="lg" fullWidth disabled={dueTotal === 0} onPress={() => router.push(`/study/${deck.id}`)}>
-          {dueTotal ? 'Study' : 'Nothing due today'}
-        </Button>
+        {dueTotal === 0 && extra > 0 ? (
+          <>
+            <T size={14} tone="fg3" align="center">
+              Today’s new cards here are done.
+            </T>
+            <Button size="lg" fullWidth onPress={() => router.push(`/study/${deck.id}?more=${extra}`)}>
+              {`Study ${extra} more`}
+            </Button>
+          </>
+        ) : (
+          <Button size="lg" fullWidth disabled={dueTotal === 0} onPress={() => router.push(`/study/${deck.id}`)}>
+            {dueTotal ? 'Study' : 'Nothing due today'}
+          </Button>
+        )}
         {node.cards > 0 && (
           <Button variant="ghost" fullWidth onPress={() => router.push(`/study/${deck.id}?mode=practice`)}>
-            {node.cards > 200 ? 'Practise 200 random cards' : 'Practise all cards'}
+            {node.cards > 200 ? 'Practise 200 random cards (not saved)' : 'Practise all cards (not saved)'}
           </Button>
         )}
         {deck.description ? (
@@ -247,11 +293,23 @@ export default function DeckScreen() {
               leading={<Search size={18} strokeWidth={1.75} color={c.fg3} />}
             />
           )}
+          {node.cards > 0 && (
+            <>
+              <FilterRow label="Card type" options={CARD_TYPES} value={type} onChange={(v) => setType(type === v ? null : v)} />
+              <FilterRow label="Status" options={STATUSES} value={status} onChange={(v) => setStatus(status === v ? null : v)} />
+              <FilterRow label="Sort by" options={SORTS} value={sort} onChange={setSort} />
+              {type && (
+                <Button fullWidth variant="secondary" onPress={() => router.push(`/study/${deck.id}?type=${type}${node.due.new ? '' : `&more=${extra}`}`)}>
+                  {`Study only ${cardTypeLabel(type).toLowerCase()} cards`}
+                </Button>
+              )}
+            </>
+          )}
           {cards === null ? (
             <Skeleton height={160} radius={16} />
           ) : cards.length === 0 ? (
             <Card>
-              <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title={search ? 'No matching cards' : 'No cards yet'} body={search ? 'Try another word.' : deck.is_mine ? 'Add a card, or move decks in here from their own page.' : undefined} />
+              <EmptyState compact icon={<Layers size={24} strokeWidth={1.75} color={c.fg3} />} title={filtered ? 'No matching cards' : 'No cards yet'} body={filtered ? 'Try changing the search or filters.' : deck.is_mine ? 'Add a card, or move decks in here from their own page.' : undefined} />
             </Card>
           ) : (
             <Card flush>

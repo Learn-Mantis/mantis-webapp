@@ -12,7 +12,8 @@ import { Sheet } from '@/components/ui/Sheet';
 import { Card, EmptyState, ListRow, ProgressBar, StatTile } from '@/components/ui/surfaces';
 import { T } from '@/components/ui/Text';
 import { useToast } from '@/components/ui/toast';
-import { flattenTree, practiceCards, setSuspended, studyQueue, studyQueues, toSchedState, type StudyCard } from '@/features/flashcards/api';
+import { flattenTree, moreNew, practiceCards, setSuspended, studyQueue, studyQueueOfType, studyQueues, toSchedState, type StudyCard } from '@/features/flashcards/api';
+import { cardTypeLabel, isCardType, type CardType } from '@/features/flashcards/card-types';
 import { buriedCards, buryCard } from '@/features/flashcards/bury';
 import { flushOutbox, saveAnswer } from '@/features/flashcards/outbox';
 import { cancelLearningReminder, scheduleLearningReminder } from '@/features/flashcards/reminders';
@@ -34,7 +35,7 @@ function bucketOf(s: SchedState | null): Bucket {
 }
 
 export default function StudyScreen() {
-  const { deckId, mode } = useLocalSearchParams<{ deckId: string; mode?: string }>();
+  const { deckId, mode, more, type } = useLocalSearchParams<{ deckId: string; mode?: string; more?: string; type?: string }>();
   const { c } = useTheme();
   const { ready, error, reload } = useFlashcards();
   // Limits come from the library, so wait for it (deep links, reloads).
@@ -56,14 +57,15 @@ export default function StudyScreen() {
       </View>
     );
   }
-  return <Session key={`${deckId}:${mode ?? ''}`} deckId={deckId} practice={mode === 'practice' || mode === 'all'} />;
+  return <Session key={`${deckId}:${mode ?? ''}:${more ?? ''}:${type ?? ''}`} deckId={deckId} practice={mode === 'practice' || mode === 'all'} more={Math.min(200, Number(more) || 0)} type={isCardType(type) ? type : null} />;
 }
 
 /**
  * One sitting. `practice` runs through cards without touching the schedule or
  * stats: seeing a card early must not push its next review further away.
+ * `more` adds new cards beyond today's limit; those are graded as usual.
  */
-function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
+function Session({ deckId, practice, more, type }: { deckId: string; practice: boolean; more: number; type: CardType | null }) {
   const { c } = useTheme();
   const insets = useSafeAreaInsets();
   const toast = useToast();
@@ -71,7 +73,8 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
 
   const all = deckId === 'all';
   const node = useMemo(() => flattenTree(tree).find((n) => n.deck.id === deckId), [tree, deckId]);
-  const title = all ? 'Everything due' : (node?.deck.title ?? 'Study');
+  const name = all ? 'Everything due' : (node?.deck.title ?? 'Study');
+  const title = type ? `${cardTypeLabel(type)} · ${name}` : name;
 
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState<Queue>({ learning: [], reviews: [], news: [] });
@@ -135,7 +138,13 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
           ? await practiceCards((node ? flattenTree([node]) : flattenTree(tree)).map((n) => n.deck.id), true)
           : all
             ? await studyQueues(tree)
-            : await studyQueue(deckId, { newLimit: node?.due.new ?? 0, reviewLimit: node?.due.review ?? 0 });
+            : type && node
+            ? await studyQueueOfType(flattenTree([node]).map((n) => n.deck.id), type, {
+                newLimit: Math.max(node.due.new, more),
+                reviewLimit: node.due.review,
+                dayEnd: startOfStudyDay(new Date(), 1, cfg.dayStartHour),
+              })
+            : await studyQueue(deckId, { newLimit: Math.max(node?.due.new ?? 0, more), reviewLimit: node?.due.review ?? 0 });
         if (!alive) return;
         const items = fetched.filter((x) => !buried.has(x.id)).map((card) => ({ card, state: toSchedState(card) }));
         setInitialTotal(items.length);
@@ -406,8 +415,8 @@ function Session({ deckId, practice }: { deckId: string; practice: boolean }) {
                 </T>
               )}
               {initialTotal === 0 && !all && !practice && !failed && (
-                <Button variant="secondary" fullWidth onPress={() => router.replace(`/study/${deckId}?mode=practice`)}>
-                  Practise this deck
+                <Button variant="secondary" fullWidth onPress={() => router.replace(node && moreNew(node, cfg) ? `/study/${deckId}?more=${moreNew(node, cfg)}` : `/study/${deckId}?mode=practice`)}>
+                  {node && moreNew(node, cfg) ? `Study ${moreNew(node, cfg)} new cards` : 'Practise this deck (not saved)'}
                 </Button>
               )}
             </View>

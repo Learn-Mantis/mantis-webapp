@@ -49,7 +49,7 @@ export default function FlashcardsScreen() {
   const mistakeId = mistakeDeck?.id;
   const mistakeCount = mistakeDeck?.card_count;
   useEffect(() => {
-    if (mistakeId && mistakeCount) listCards([mistakeId], '', 0, 500).then(setMistakes).catch(() => {});
+    if (mistakeId && mistakeCount) listCards([mistakeId], {}, 0, 500).then(setMistakes).catch(() => {});
   }, [mistakeId, mistakeCount]);
   const mistakes = mistakeCount ? mistakeCards : [];
 
