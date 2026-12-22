@@ -187,15 +187,22 @@ async function main() {
   // 1. Media
   const urlFor = new Map<string, string>();
   let uploaded = 0;
-  for (const name of used) {
-    const path = storagePath(rootAnkiId, name);
-    const { error } = await db!.storage
-      .from(BUCKET)
-      .upload(path, media.get(name)!, { upsert: true, contentType: MIME[extname(name).toLowerCase()] ?? 'application/octet-stream' });
-    if (error) throw new Error(`Media upload failed for ${name}: ${error.message}`);
-    urlFor.set(name, publicUrl(path));
-    if (++uploaded % 25 === 0) console.log(`  media ${uploaded}/${used.size}`);
-  }
+  await inBatches([...used], 8, async (batch) => {
+    await Promise.all(
+      batch.map(async (name) => {
+        const path = storagePath(rootAnkiId, name);
+        const put = () =>
+          db!.storage
+            .from(BUCKET)
+            .upload(path, media.get(name)!, { upsert: true, contentType: MIME[extname(name).toLowerCase()] ?? 'application/octet-stream' });
+        let { error } = await put();
+        if (error) ({ error } = await put()); // one retry for a dropped connection
+        if (error) throw new Error(`Media upload failed for ${name}: ${error.message}`);
+        urlFor.set(name, publicUrl(path));
+        if (++uploaded % 100 === 0) console.log(`  media ${uploaded}/${used.size}`);
+      }),
+    );
+  });
 
   // 2. Note types (CSS)
   const noteTypeId = new Map<number, string>();
@@ -216,6 +223,13 @@ async function main() {
   const paths = [...deckIds.keys()].sort(
     (a, b) => a.split('::').length - b.split('::').length || a.localeCompare(b, undefined, { numeric: true }),
   );
+  // Decks already uploaded keep their place, so updating one deck doesn't reorder the list.
+  const { data: known, error: knownError } = await db!
+    .from('decks')
+    .select('anki_deck_id, position')
+    .in('anki_deck_id', [...deckIds.values()]);
+  if (knownError) throw new Error(`Decks: ${knownError.message}`);
+  const placeOf = new Map((known ?? []).map((d) => [Number(d.anki_deck_id), d.position as number]));
   for (const [i, p] of paths.entries()) {
     const parts = p.split('::');
     const parent = parts.length > 1 ? deckUuid.get(parts.slice(0, -1).join('::')) : null;
@@ -230,7 +244,7 @@ async function main() {
           subject,
           is_official: OFFICIAL,
           is_public: true,
-          position: i,
+          position: placeOf.get(deckIds.get(p)!) ?? i,
           owner_user_id: null,
           updated_at: new Date().toISOString(),
         },
